@@ -7,11 +7,13 @@
 #include <cstdio>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <imgui.h>
 
 #include "../../scaling/dpi/ui_dpi_scaling.h"
 #include "art.h"
+#include "controls.h"
 #include "internal.h"
 #include "preview.h"
 #include "state/account/inventory/placement.h"
@@ -34,8 +36,8 @@ constexpr float kPadding = 8.0F;
 constexpr float kBandHeight = 52.0F;
 /** The letter the band measures its capitals against, which every face carries. */
 constexpr ImWchar kCapSample = 'H';
-/** One element's mark: what is drawn, what is measured, and the colour both take. */
-struct ElementMark {
+/** One damage type's mark: what is drawn, what is measured, and the colour both take. */
+struct DamageTypeMark {
     const char* glyph{};
     ImWchar code{};
     ImVec4 tint{};
@@ -85,10 +87,12 @@ constexpr float kPerkRowHeight = 30.0F;
 constexpr float kBlockGap = 4.0F;
 /** Gap between the name and the type line under it. */
 constexpr float kBandTypeGap = 7.0F;
-/** Shown before the tier when the instance is locked. */
-constexpr const char* kLockedLabel = "LOCKED";
+/** Box the header's padlock is fitted into at its own proportions, a little under the name's capitals. */
+constexpr float kLockIconExtent = 16.0F;
+/** Said instead of the badge on the type line, only when its artwork cannot be read. */
+constexpr const char* kLockedLabel = "Locked";
 /** Body colors: the game's near-black tooltip, with white-on-black blocks and bars. */
-constexpr ImVec4 kBodyColor{0.09F, 0.09F, 0.10F, 0.97F};
+constexpr ImVec4 kBodyColor{0.09F, 0.09F, 0.10F, 0.98F};
 constexpr ImVec4 kBorderColor{1.0F, 1.0F, 1.0F, 0.12F};
 constexpr ImVec4 kIntrinsicFill{1.0F, 1.0F, 1.0F, 0.07F};
 /**
@@ -101,12 +105,12 @@ constexpr float kAmmoMarkExtent = 30.0F;
 constexpr float kAmmoWordGap = 1.0F;
 /**
  * That margin is deeper under the mark than over it, so it drops to sit level with the row.
- * Unlike the element glyphs beside it the mark is a package texture, not type, so there is no
+ * Unlike the damage type glyphs beside it the mark is a package texture, not type, so there is no
  * baked font to ask where its ink sits and the inset it ships with has to be corrected by hand.
  */
 constexpr float kAmmoMarkDrop = 0.06F;
 /**
- * The energy lockup: its element glyph, then its capacity, set bold in the element's own colour.
+ * The energy lockup: its energy type's glyph, then its capacity, set bold in that type's own colour.
  * It is the power lockup drawn small, so the glyph takes the same share of the figure beside it
  * and the two read as one height.
  */
@@ -114,7 +118,7 @@ constexpr float kEnergyValueScale = 1.31F;
 constexpr float kEnergyValueWeight = 0.9F;
 constexpr float kEnergyGlyphGap = 0.0F;
 /** The symbol face fills its em where a digit does not, so the glyph is set smaller to match. */
-constexpr float kElementGlyphScale = 0.50F;
+constexpr float kDamageTypeGlyphScale = 0.50F;
 /**
  * Middle of the power figure's digits, as a share of its box.
  * A box reserves ascender and descender room that digits never reach, so the ink sits above the
@@ -148,14 +152,33 @@ constexpr ImVec4 kMasterworkGlowExotic{1.0F, 1.0F, 1.0F, 0.85F};
 /** What the wash is left with at the icon end of the band, as a share of its own strength. */
 constexpr float kMasterworkGlowFade = 0.12F;
 constexpr ImVec4 kBadgeFill{1.0F, 1.0F, 1.0F, 0.12F};
+/**
+ * Installed buckets of the plugs that carry their own frame: ornaments, shaders and mods. The roll
+ * reads a lane's default plug by the same buckets to keep an owned choice out of a rolled lane.
+ */
+constexpr std::uint8_t kOrnamentBucketId = 13;
+constexpr std::uint8_t kShaderBucketId = 14;
+constexpr std::uint8_t kModBucketId = 37;
+/** Words in a plug's type that name a framed plug no bucket or category answers for. */
+constexpr const char* kFramedTypeWords[]{
+    "intrinsic", "masterwork", "catalyst", "mod", "ornament", "shader", "tracker", "restore"};
 constexpr ImVec4 kBarTrack{1.0F, 1.0F, 1.0F, 0.14F};
 constexpr ImVec4 kBarFill{0.93F, 0.93F, 0.93F, 1.0F};
 constexpr ImVec4 kRuleColor{1.0F, 1.0F, 1.0F, 0.10F};
+/** A sheet's own frame: the tooltip's ground, a hairline, and the dim it lays over the page. */
+constexpr float kSheetPadding = 12.0F;
+constexpr float kSheetWidth = 520.0F;
+constexpr float kSheetHeight = 560.0F;
+constexpr float kSheetHairline = 1.0F;
+constexpr ImVec4 kSheetGround{0.09F, 0.09F, 0.10F, 0.98F};
+constexpr ImVec4 kSheetDim{0.0F, 0.0F, 0.0F, 0.55F};
+/** Stroke weight a sheet's title is struck with when the build ships no medium cut. */
+constexpr float kSheetTitleWeight = 1.0F;
 /** The rule beside the power figure, which the game draws fainter than the type around it. */
 constexpr ImVec4 kPowerRuleColor{1.0F, 1.0F, 1.0F, 0.30F};
 constexpr ImVec4 kMuted{1.0F, 1.0F, 1.0F, 0.55F};
 /**
- * Element glyphs from the game's own symbol face, which the atlas merges.
+ * Damage type glyphs from the game's own symbol face, which the atlas merges.
  * Solar is named thermal in the font, which is the engine's own name for it. Each is kept as both
  * the encoded glyph that gets drawn and the code point that gets measured.
  */
@@ -165,7 +188,7 @@ constexpr const char* kVoidGlyph = "\xEE\x85\x84";
 constexpr ImWchar kArcCode = 0xE143;
 constexpr ImWchar kSolarCode = 0xE140;
 constexpr ImWchar kVoidCode = 0xE144;
-/** Element tints, so the glyph and the power figure read as the game colors them. */
+/** Damage type tints, so the glyph and the power figure read as the game colors them. */
 constexpr ImVec4 kArcTint{0.47F, 0.82F, 0.96F, 1.0F};
 constexpr ImVec4 kSolarTint{0.96F, 0.55F, 0.22F, 1.0F};
 constexpr ImVec4 kVoidTint{0.70F, 0.49F, 0.93F, 1.0F};
@@ -177,22 +200,28 @@ constexpr std::size_t kNoTarget = static_cast<std::size_t>(-1);
  * The colour a target that has moved off the roll is set in, until a roll reaches it.
  * It is the editor's own pending gold, the colour the footer says "Unsaved Changes" in.
  */
-constexpr ImVec4 kPending{0.88F, 0.76F, 0.47F, 1.0F};
+constexpr ImVec4 kPending = controls::kPendingColor;
 /** A bar's track brightens under the pointer, which is how it says it can be taken hold of. */
 constexpr ImVec4 kBarTrackHovered{1.0F, 1.0F, 1.0F, 0.22F};
 /** The share of a target's fill drawn over the roll it is replacing, so both still read. */
 constexpr float kTargetFillAlpha = 0.55F;
 /** Shown on an editable socket with nothing fitted in it. */
-constexpr const char* kEmptySocket = "Empty socket";
+constexpr const char* kEmptySocket = "Empty Socket";
 /**
- * A perk row set out in full leaves this much between its lines, and pads itself above and below
- * by a share of the body padding so a stack of them still reads as rows rather than paragraphs.
+ * A perk row set out in full pads itself above and below by a share of the body padding, so a
+ * stack of them still reads as rows rather than paragraphs.
  */
-constexpr float kPerkLineGap = 2.0F;
 constexpr float kPerkRowPaddingScale = 0.75F;
-/** A row set out in full puts the plug's type after its name, small and muted, not on a line. */
+/**
+ * Where a perk's description starts against the bottom of its name's line. Negative: the name's
+ * line keeps descender room no capital uses, so the description rides up into it, close under the
+ * name as the game sets it.
+ */
+constexpr float kPerkAboutLift = -2.0F;
+/** A list row's type line is set this far under the body, as a note on the name above it. */
 constexpr float kPerkTypeScale = 0.82F;
-constexpr float kPerkTypeGap = 6.0F;
+/** A list row pads itself above and below by this share of the body padding. */
+constexpr float kPerkListPaddingScale = 0.5F;
 /** Flavour text is set a little under the body, as the game sets it. */
 constexpr float kDescriptionScale = 1.0F;
 
@@ -248,41 +277,117 @@ void rule() noexcept {
     ImGui::GetWindowDrawList()->AddLine({left, y}, {right, y}, ImGui::GetColorU32(kRuleColor));
 }
 
+/**
+ * Draws an emblem's nameplate banner across the whole tooltip under its band, edge to edge as the
+ * game sets it. The banner is the nameplate's primary layer; the others are the overlay and the wide
+ * background the roster draws, which are left out.
+ */
+void draw_nameplate(std::uint32_t tag) noexcept {
+    constexpr const char* kBannerRole = "Icon";
+    // Stock banners are 474 by 96; the room is kept at that shape until the artwork is in.
+    float texelsWide = 474.0F;
+    float texelsHigh = 96.0F;
+    int banner = -1;
+    preview::LayerDetails layer{};
+    for (unsigned i = 0; preview::layer_details(tag, i, layer); ++i) {
+        if (layer.role != nullptr && std::string_view(layer.role) == kBannerRole && layer.width != 0 && layer.height != 0) {
+            banner = static_cast<int>(i);
+            texelsWide = static_cast<float>(layer.width);
+            texelsHigh = static_cast<float>(layer.height);
+            break;
+        }
+    }
+    // A little room keeps the banner off the band over it.
+    ImGui::Dummy({0.0F, pixels(kBlockGap)});
+    float left = 0.0F;
+    float right = 0.0F;
+    frame_span(left, right);
+    // The banner is set at its own shape across the whole width, so it meets both edges.
+    const float texel = (right - left) / texelsWide;
+    const float height = texelsHigh * texel;
+    const ImVec2 at{left, ImGui::GetCursorScreenPos().y};
+    // Until the artwork is in, the draw only asks for it, unseen.
+    (void)preview::draw_fitted(tag, at, {right - left, height}, texel, 1.0F,
+                               banner >= 0 ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 0), banner);
+    ImGui::Dummy({0.0F, height});
+}
+
 /** @return True when one plug is the item's intrinsic frame, which the game sets on a panel. */
 [[nodiscard]] bool intrinsic_plug(const edit::CatalogItem& plug) noexcept {
     return edit::searchable(plug.type).find("intrinsic") != std::string::npos;
 }
 
 /**
- * @return True when a plug is drawn inside a round badge.
- * The game badges a weapon's traits. A mod, a shader and an intrinsic each ship framed artwork of
- * their own, so a badge behind them reads as a second frame around the first.
+ * @return True when a plug is armor's masterwork, which is known by the energy capacity it adds.
+ * That capacity is the plug's own first stat, so the stat it names is the one asked about.
  */
-[[nodiscard]] bool badged_plug(const edit::CatalogItem& plug) noexcept {
-    const std::string type = edit::searchable(plug.type);
-    return type.find("intrinsic") == std::string::npos && type.find("mod") == std::string::npos
-           && type.find("shader") == std::string::npos && type.find("ornament") == std::string::npos;
+[[nodiscard]] bool energy_plug(const edit::CatalogItem& plug) noexcept {
+    if (plug.definition.actionStatValue == 0) {
+        return false;
+    }
+    const edit::Catalog& catalog = internal::model().catalog;
+    const auto name = catalog.statNames.find(plug.definition.actionStatRow);
+    return name != catalog.statNames.end()
+           && edit::searchable(name->second).find("energy capacity") != std::string::npos;
 }
 
-/** @return The mark one element draws with. */
-[[nodiscard]] ElementMark element_mark(edit::Element element) noexcept {
-    if (element == edit::Element::arc) {
+/**
+ * @return True when a plug is drawn inside a round badge.
+ * The game badges a weapon's traits and nothing else. An intrinsic, a masterwork, a mod, an
+ * ornament, a shader and a tracker each ship framed artwork of their own, so a badge behind them
+ * reads as a second frame around the first. The bucket and the category answer first, since they
+ * do not hang on the localized type; the type words cover what neither of them names.
+ */
+[[nodiscard]] bool badged_plug(const edit::CatalogItem& plug) noexcept {
+    const state::build_data::items::Definition& definition = plug.definition;
+    if (definition.bucketId == kOrnamentBucketId || definition.bucketId == kShaderBucketId
+        || definition.bucketId == kModBucketId) {
+        return false;
+    }
+    // A weapon's masterwork draws from the global masterwork-stat categories at every tier.
+    for (const std::uint32_t category : state::build_data::items::kMasterworkStatCategories) {
+        if (definition.plugCategoryHash == category) {
+            return false;
+        }
+    }
+    if (energy_plug(plug)) {
+        return false;
+    }
+    const std::string type = edit::searchable(plug.type);
+    for (const char* word : kFramedTypeWords) {
+        if (type.find(word) != std::string::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @return The mark one damage type draws with. */
+[[nodiscard]] DamageTypeMark damage_type_mark(edit::DamageType type) noexcept {
+    if (type == edit::DamageType::arc) {
         return {kArcGlyph, kArcCode, kArcTint};
     }
-    if (element == edit::Element::solar) {
+    if (type == edit::DamageType::solar) {
         return {kSolarGlyph, kSolarCode, kSolarTint};
     }
     return {kVoidGlyph, kVoidCode, kVoidTint};
 }
 
+/** @return The mark an armor piece's energy type draws with: that of the damage type it shares a name with. */
+[[nodiscard]] DamageTypeMark energy_type_mark(edit::EnergyType type) noexcept {
+    return damage_type_mark(type == edit::EnergyType::arc     ? edit::DamageType::arc
+                            : type == edit::EnergyType::solar ? edit::DamageType::solar
+                                                              : edit::DamageType::void_);
+}
+
 /**
- * Draws one element's mark with its own ink centred on a line, and reserves its width.
- * @param mark Element mark to draw.
+ * Draws one damage type's mark with its own ink centred on a line, and reserves its width.
+ * @param mark Damage type mark to draw.
  * @param size Font height the mark is set at, in framebuffer pixels.
  * @param line Screen line the mark's ink centres on.
  * @param rowHeight Height the row reserves for each of its items.
  */
-void draw_element(const ElementMark& mark, float size, float line, float rowHeight) noexcept {
+void draw_damage_type(const DamageTypeMark& mark, float size, float line, float rowHeight) noexcept {
     ImGui::PushFont(nullptr, size);
     const ImVec2 extent = ImGui::CalcTextSize(mark.glyph);
     float inkTop = 0.0F;
@@ -314,6 +419,30 @@ void draw_masterwork_glow(std::uint8_t tier) noexcept {
 }
 
 /**
+ * Steps a band's name down before it is cut, as the game's header fits a long name rather than
+ * truncating it. A few fixed steps, not a size per name, so the atlas bakes only a handful of sizes.
+ * @param name The name as it is set, in capitals.
+ * @param room Width the name may take.
+ * @param size Its own size.
+ * @param smallest The type line's size, which the name never goes under.
+ * @return The size it is set at; past the last step it is cut.
+ */
+[[nodiscard]] float fitted_name_size(const std::string& name, float room, float size, float smallest) noexcept {
+    constexpr float kSteps[]{1.0F, 0.86F, 0.74F};
+    float fitted = size;
+    for (const float step : kSteps) {
+        fitted = (std::max)(smallest, size * step);
+        (void)art::push_title(fitted, 0.0F);
+        const float width = ImGui::CalcTextSize(name.c_str()).x;
+        ImGui::PopFont();
+        if (width <= room) {
+            break;
+        }
+    }
+    return fitted;
+}
+
+/**
  * Draws the rarity band: the icon flush in the corner, the name in capitals beside it, the type
  * under the name and the tier at the far right of that line.
  */
@@ -341,10 +470,17 @@ void draw_band(const edit::CatalogItem& definition,
     }
     art::icon(definition, origin, height);
 
-    // Tier first, so the name knows how much of the line it may take. It shares the type's size,
-    // so both are measured with that pushed.
+    // The padlock takes the end of the name's line, so it is settled before the name is sized.
     const float typeSize = ImGui::GetStyle().FontSizeBase * kTypeScale * scale;
-    const float nameHeight = ImGui::GetStyle().FontSizeBase * kNameScale * scale;
+    const std::uint8_t tier = definition.definition.tier;
+    const bool locked = owned != nullptr && (owned->flags & inv::kLockedItemFlag) != 0;
+    const bool lockWords = locked && preview::unavailable(art::kLockIconTag);
+    const float textLeft = origin.x + height + padding;
+    const float badge = pixels(kLockIconExtent);
+    const float badgeRoom = locked && !lockWords ? badge + (padding * 0.75F) : 0.0F;
+    const std::string name = art::shout(definition.name);
+    const float nameRoom = right - padding - textLeft - badgeRoom;
+    const float nameHeight = fitted_name_size(name, nameRoom, ImGui::GetStyle().FontSizeBase * kNameScale * scale, typeSize);
     float nameCapTop = 0.0F;
     float nameCap = 0.0F;
     const float nameWeight = art::push_title(nameHeight, pixels(kNameWeight));
@@ -357,16 +493,14 @@ void draw_band(const edit::CatalogItem& definition,
     ink_band(kCapSample, typeCapTop, typeCap);
     // A tier outside the rarity ladder has no name worth printing, and neither has an item the
     // build gives no type. Either one is left off rather than filled in with a word for nothing.
-    const std::uint8_t tier = definition.definition.tier;
-    const char* tierName = tier != 0 ? art::tier_name(tier) : nullptr;
-    const bool locked = owned != nullptr && (owned->flags & inv::kLockedItemFlag) != 0;
-    const float lockWidth =
-        locked ? ImGui::CalcTextSize(kLockedLabel).x + (padding * 0.75F) : 0.0F;
-    const float tierWidth =
-        (tierName != nullptr ? ImGui::CalcTextSize(tierName).x : 0.0F) + lockWidth;
-    const float textLeft = origin.x + height + padding;
+    // The lock is said after the tier only when its padlock cannot be drawn.
+    std::string trailing = tier != 0 ? art::tier_name(tier) : "";
+    if (lockWords) {
+        trailing += (trailing.empty() ? std::string() : std::string(controls::kDetailSeparator)) + kLockedLabel;
+    }
+    const float tierWidth = trailing.empty() ? 0.0F : ImGui::CalcTextSize(trailing.c_str()).x;
     ImGui::PopFont();
-    const bool secondLine = !definition.type.empty() || tierName != nullptr || locked;
+    const bool secondLine = !definition.type.empty() || !trailing.empty();
     // The pair is centred on the ink it actually puts on the band: the capitals of the name, the
     // gap, and the capitals of the type. Each line is then backed off by the room its own box
     // keeps above its capitals, which is what leaves the same space over the name as under the
@@ -378,12 +512,12 @@ void draw_band(const edit::CatalogItem& definition,
     const ImU32 muted = art::band_text(tier, true);
 
     (void)art::push_title(nameHeight, 0.0F);
-    art::clipped_text(art::shout(definition.name),
-                      {textLeft, nameTop},
-                      right - padding - textLeft,
-                      art::band_text(tier),
-                      nameWeight);
+    art::clipped_text(name, {textLeft, nameTop}, nameRoom, art::band_text(tier), nameWeight);
     ImGui::PopFont();
+    // The padlock sits level with the name's capitals, in the name's own colour.
+    if (badgeRoom > 0.0F) {
+        (void)art::padlock({right - padding - badge, inkTop + ((nameCap - badge) * 0.5F)}, badge, art::band_text(tier));
+    }
     ImGui::PushFont(nullptr, typeSize);
     if (!definition.type.empty()) {
         art::clipped_text(definition.type,
@@ -391,13 +525,8 @@ void draw_band(const edit::CatalogItem& definition,
                           right - padding - textLeft - tierWidth - padding,
                           muted);
     }
-    if (tierName != nullptr) {
-        draw->AddText({right - padding - tierWidth, typeTop}, muted, tierName);
-    }
-    if (locked) {
-        draw->AddText({right - padding - ImGui::CalcTextSize(kLockedLabel).x, typeTop},
-                      muted,
-                      kLockedLabel);
+    if (!trailing.empty()) {
+        draw->AddText({right - padding - tierWidth, typeTop}, muted, trailing.c_str());
     }
     ImGui::PopFont();
     // The cursor started one padding below the frame; the spacer carries it under the band.
@@ -427,8 +556,10 @@ struct Title {
     /** Second figure set between the rule and the label, which armour uses for its energy. */
     std::int32_t badge{};
     bool badged{};
-    /** Element the second figure belongs to, which tints it and gives it its glyph. */
-    edit::Element badgeElement{edit::Element::none};
+    /** Energy type the second figure belongs to, which tints it and gives it its glyph. */
+    edit::EnergyType energyType{edit::EnergyType::none};
+    /** Damage type a weapon deals as it stands, which tints its figure and gives it its glyph. */
+    edit::DamageType damageType{edit::DamageType::none};
     std::string label;
     /** Stat row the title consumed, or `kNoTitleRow` when it consumed none. */
     std::size_t consumed{kNoTitleRow};
@@ -437,7 +568,7 @@ struct Title {
 /** Defined below, beside the stat accumulation it reads. */
 [[nodiscard]] std::int32_t energy_capacity(const edit::CatalogItem& definition,
                                            const edit::Item* owned,
-                                           edit::Element& element) noexcept;
+                                           edit::EnergyType& energyType) noexcept;
 
 /**
  * @return The figure a tooltip leads with.
@@ -451,12 +582,13 @@ struct Title {
                              const std::vector<StatRow>& rows) noexcept {
     Title title;
     if (titled_by_power(definition)) {
-        // A catalog entry has no power of its own to be titled by.
-        if (owned == nullptr || owned->instanceSoid == 0) {
-            return title;
-        }
         title.shown = true;
-        title.value = internal::power_of(owned->level);
+        // A catalog entry has no power of its own, so it is titled by the power it would be
+        // granted at, which the grant controls set; the rest of the row is the definition's own.
+        const bool catalogEntry = owned == nullptr || owned->instanceSoid == 0;
+        title.value = catalogEntry ? internal::model().grant.power : internal::power_of(owned->level);
+        // An older weapon deals the damage type of the plug fitted to it, so the instance is asked.
+        title.damageType = edit::item_damage_type(definition, owned, internal::model().catalog);
         if (definition.ammo != edit::Ammo::none) {
             title.label = definition.ammo == edit::Ammo::primary   ? "PRIMARY"
                           : definition.ammo == edit::Ammo::special ? "SPECIAL"
@@ -464,12 +596,12 @@ struct Title {
             return title;
         }
         if (definition.kind == edit::GearKind::armor) {
-            edit::Element element = edit::Element::none;
-            const std::int32_t energy = energy_capacity(definition, owned, element);
+            edit::EnergyType energyType = edit::EnergyType::none;
+            const std::int32_t energy = energy_capacity(definition, owned, energyType);
             if (energy > 0) {
                 title.badged = true;
                 title.badge = energy;
-                title.badgeElement = element;
+                title.energyType = energyType;
                 title.label = "ENERGY";
                 return title;
             }
@@ -502,7 +634,7 @@ struct Title {
     return title;
 }
 
-/** Draws the leading figure: the element glyph, the number in its tint, then its label. */
+/** Draws the leading figure: the damage type glyph, the number in its tint, then its label. */
 /** The lines the power row sets its content on, and the height each item on it reserves. */
 struct PowerRow {
     /** Line the row's artwork centres its ink on: the middle of the power figure's digits. */
@@ -514,8 +646,8 @@ struct PowerRow {
 };
 
 /**
- * Draws the energy lockup armour carries beside its power: its element, then its capacity.
- * @param title Title block holding the capacity and the element it belongs to.
+ * Draws the energy lockup armour carries beside its power: its energy type, then its capacity.
+ * @param title Title block holding the capacity and the energy type it belongs to.
  * @param row Lines the power row is set on.
  */
 void draw_energy(const Title& title, const PowerRow& row) noexcept {
@@ -528,14 +660,14 @@ void draw_energy(const Title& title, const PowerRow& row) noexcept {
     ImGui::PopFont();
 
     // The capacity is the figure this lockup is set around, so its own digits carry the line the
-    // element beside it centres on, rather than the power figure's, which is far larger.
+    // energy type beside it centres on, rather than the power figure's, which is far larger.
     const float top = row.anchor - (extent.y * kTextAnchor);
     const float middle = top + (extent.y * kFigureMiddle);
     ImVec4 tint = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-    if (title.badgeElement != edit::Element::none) {
-        const ElementMark mark = element_mark(title.badgeElement);
+    if (title.energyType != edit::EnergyType::none) {
+        const DamageTypeMark mark = energy_type_mark(title.energyType);
         tint = mark.tint;
-        draw_element(mark, size * kElementGlyphScale, middle, row.height);
+        draw_damage_type(mark, size * kDamageTypeGlyphScale, middle, row.height);
         ImGui::SameLine(0.0F, pixels(kEnergyGlyphGap));
     }
     (void)art::push_figure(size, 0.0F);
@@ -579,9 +711,9 @@ void draw_power(const edit::CatalogItem& definition, const Title& title) noexcep
     const ImVec2 lifted = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({lifted.x, lifted.y - pixels(kPowerTopTrim)});
     const float size = ImGui::GetStyle().FontSizeBase * kPowerScale;
-    const bool elemental = definition.element != edit::Element::none;
-    const ElementMark mark = element_mark(definition.element);
-    const ImVec4 tint = elemental ? mark.tint : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    const bool typed = title.damageType != edit::DamageType::none;
+    const DamageTypeMark mark = damage_type_mark(title.damageType);
+    const ImVec4 tint = typed ? mark.tint : ImGui::GetStyleColorVec4(ImGuiCol_Text);
 
     // The game sets power in a heavier weight than anything else on the tooltip.
     char figure[16]{};
@@ -597,8 +729,8 @@ void draw_power(const edit::CatalogItem& definition, const Title& title) noexcep
                        top + (figureHeight * kTextAnchor),
                        figureHeight * kPowerRowHeight};
 
-    if (elemental) {
-        draw_element(mark, size * kElementGlyphScale, row.centre, row.height);
+    if (typed) {
+        draw_damage_type(mark, size * kDamageTypeGlyphScale, row.centre, row.height);
         ImGui::SameLine(0.0F, pixels(kPowerGlyphGap));
     }
 
@@ -664,14 +796,14 @@ void accumulate(const edit::CatalogItem& source, std::map<std::uint16_t, std::in
 
 /**
  * @return The energy capacity fitted to one piece of armour, or zero when it carries none.
- * The capacity is a stat of its own, named for the element it holds, and the armour's stat group
+ * The capacity is a stat of its own, named for the energy type it holds, and the armour's stat group
  * does not scale it, so it never reaches the stat block and has to be read from the totals.
  */
 [[nodiscard]] std::int32_t energy_capacity(const edit::CatalogItem& definition,
                                            const edit::Item* owned,
-                                           edit::Element& element) noexcept {
+                                           edit::EnergyType& energyType) noexcept {
     const edit::Catalog& catalog = internal::model().catalog;
-    element = edit::Element::none;
+    energyType = edit::EnergyType::none;
     for (const auto& [row, value] : accumulate_totals(definition, owned)) {
         if (value <= 0) {
             continue;
@@ -684,11 +816,11 @@ void accumulate(const edit::CatalogItem& source, std::map<std::uint16_t, std::in
         if (lowered.find("energy capacity") == std::string::npos) {
             continue;
         }
-        // The capacity stat is named for the element that holds it, so the name is the element.
-        element = lowered.find("arc") != std::string::npos     ? edit::Element::arc
-                  : lowered.find("solar") != std::string::npos ? edit::Element::solar
-                  : lowered.find("void") != std::string::npos  ? edit::Element::void_
-                                                               : edit::Element::none;
+        // The capacity stat is named for its energy type, so the name is the type.
+        energyType = lowered.find("arc") != std::string::npos     ? edit::EnergyType::arc
+                     : lowered.find("solar") != std::string::npos ? edit::EnergyType::solar
+                     : lowered.find("void") != std::string::npos  ? edit::EnergyType::void_
+                                                                  : edit::EnergyType::none;
         return value;
     }
     return 0;
@@ -705,8 +837,8 @@ void accumulate(const edit::CatalogItem& source, std::map<std::uint16_t, std::in
         return false;
     }
     if (definition.kind == edit::GearKind::armor) {
-        edit::Element element = edit::Element::none;
-        return energy_capacity(definition, owned, element)
+        edit::EnergyType energyType = edit::EnergyType::none;
+        return energy_capacity(definition, owned, energyType)
                >= state::build_data::items::kMasterworkTier;
     }
     const edit::Catalog& catalog = internal::model().catalog;
@@ -852,7 +984,12 @@ void draw_stats(const std::vector<StatRow>& rows,
                 float width,
                 StatEdit* stats) noexcept {
     const float padding = pixels(kPadding);
-    const float nameWidth = pixels(kStatNameWidth);
+    // The name column is as wide as its widest name, and never narrower than the authored column:
+    // "Rounds Per Minute" ran past it and lost its first letter to the frame edge.
+    float nameWidth = pixels(kStatNameWidth);
+    for (const StatRow& row : rows) {
+        nameWidth = (std::max)(nameWidth, ImGui::CalcTextSize(row.name).x);
+    }
     const float gap = pixels(kStatColumnGap);
     const float barWidth = width - nameWidth - pixels(kStatValueWidth) - (gap * 2.0F);
     const float lineHeight = ImGui::GetTextLineHeight();
@@ -955,7 +1092,9 @@ void draw_stats(const std::vector<StatRow>& rows,
     for (std::size_t lane = 0; lane < resolved.sockets.plugCount; ++lane) {
         const auto& current = resolved.sockets.plugs[lane];
         const edit::CatalogItem* plug = current ? catalog.find(*current) : nullptr;
-        if (plug == nullptr || plug->name.empty() || plug->name.rfind("Unnamed", 0) == 0
+        // An unnamed plug is left off by its flag, as the pane leaves it off, not by its label: a
+        // plug the catalog labels from its own stats, as an armor stat plug is, is still unnamed.
+        if (plug == nullptr || plug->name.empty() || plug->unnamed
             || plug->name.rfind("Empty ", 0) == 0 || plug->name.rfind("Default ", 0) == 0) {
             continue;
         }
@@ -978,6 +1117,14 @@ struct PerkLines {
     float stack{};
 };
 
+/** @return The height of a list row's type line, which is set under the body size. */
+[[nodiscard]] float list_type_line() noexcept {
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * kPerkTypeScale);
+    const float line = ImGui::GetTextLineHeight();
+    ImGui::PopFont();
+    return line;
+}
+
 /** @return The width the text of a perk row has beside its badge. */
 [[nodiscard]] float perk_text_width(float width) noexcept {
     const float badge = pixels(kPerkIconExtent) + (pixels(kPerkBadgePadding) * 2.0F);
@@ -989,24 +1136,22 @@ struct PerkLines {
                                    float width,
                                    PerkDetail detail) noexcept {
     PerkLines lines;
-    const float line = ImGui::GetTextLineHeight();
-    const float gap = pixels(kPerkLineGap);
-    lines.stack = line;
+    lines.stack = ImGui::GetTextLineHeight();
     if (detail == PerkDetail::name) {
         return lines;
     }
     // A typed list keeps every row the same height whether or not a plug names a type, so a
-    // clipper can pitch off one row and the list stays level. A full row sets the type on the
-    // name line instead, so it costs no height.
+    // clipper can pitch off one row and the list stays level. The type is set small, close under
+    // the name, so the pair stands no taller than the icon beside it.
     lines.type = detail == PerkDetail::typed;
     if (lines.type) {
-        lines.stack += gap + line;
+        lines.stack += pixels(kPerkAboutLift) + list_type_line();
     }
     if (detail == PerkDetail::full && plug != nullptr && !plug->description.empty()) {
         lines.about = true;
         lines.aboutHeight =
             ImGui::CalcTextSize(plug->description.c_str(), nullptr, false, perk_text_width(width)).y;
-        lines.stack += gap + lines.aboutHeight;
+        lines.stack += pixels(kPerkAboutLift) + lines.aboutHeight;
     }
     return lines;
 }
@@ -1025,6 +1170,73 @@ ImVec4 pending() noexcept {
     return kPending;
 }
 
+ImVec4 rule_color() noexcept {
+    return kRuleColor;
+}
+
+bool begin_sheet(const char* id) noexcept {
+    const float pad = pixels(kSheetPadding);
+    ImGui::SetNextWindowSize({pixels(kSheetWidth), pixels(kSheetHeight)}, ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5F, 0.5F});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{pad, pad});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, pixels(kSheetHairline));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, kSheetGround);
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, kSheetDim);
+    // The frame is read when the window begins, so the styles go straight back afterwards. A sheet
+    // is one frame at one size, so it offers no resize grip, and it never scrolls as a whole: what
+    // runs long scrolls in a list of its own, between a head and a footer that stay put.
+    const bool open = ImGui::BeginPopupModal(id,
+                                             nullptr,
+                                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar
+                                                 | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar
+                                                 | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+    if (!open) {
+        return false;
+    }
+    // A press outside the sheet closes it, as the game backs out of an overlay. A list or a menu the
+    // sheet has open takes that press to close itself instead, and neither the frame the sheet opens
+    // on nor the second press of a double-click, which lands where the sheet was opened from, counts.
+    const ImVec2 at = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::GetIO().MouseClickedCount[ImGuiMouseButton_Left] == 1
+        && !ImGui::IsWindowAppearing() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)
+        && !ImGui::IsMouseHoveringRect(at, {at.x + size.x, at.y + size.y}, false)) {
+        ImGui::CloseCurrentPopup();
+    }
+    // A tick inside a sheet is white, as the game's are; the page keeps its accent for rails.
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    return true;
+}
+
+void end_sheet() noexcept {
+    ImGui::PopStyleColor();
+    ImGui::EndPopup();
+}
+
+ImVec4 sheet_ground() noexcept {
+    return kSheetGround;
+}
+
+ImVec4 sheet_dim() noexcept {
+    return kSheetDim;
+}
+
+void draw_sheet_head(const std::string& title, const char* detail) noexcept {
+    const float size = ImGui::GetStyle().FontSizeBase * controls::kHeadingScale;
+    const float weight = art::push_title(size, pixels(kSheetTitleWeight));
+    art::clipped_text(art::shout(title),
+                      ImGui::GetCursorScreenPos(),
+                      ImGui::GetContentRegionAvail().x,
+                      ImGui::GetColorU32(ImGuiCol_Text),
+                      weight);
+    ImGui::Dummy({0.0F, ImGui::GetTextLineHeight()});
+    ImGui::PopFont();
+    ImGui::TextColored(kMuted, "%s", detail);
+}
+
 void draw_rule() noexcept {
     rule();
     block_gap();
@@ -1032,8 +1244,15 @@ void draw_rule() noexcept {
 
 void draw_heading(const char* text) noexcept {
     block_gap();
-    ImGui::TextColored(kMuted, "%s", art::shout(text).c_str());
+    draw_label(text);
     block_gap();
+}
+
+void draw_label(const char* text) noexcept {
+    // Set in the game's spaced capitals, as its tabs and section headings are, so every muted label
+    // on the page reads as one style.
+    const float width = controls::spaced(text, ImGui::GetCursorScreenPos(), ImGui::GetColorU32(kMuted));
+    ImGui::Dummy({width, ImGui::GetTextLineHeight()});
 }
 
 bool begin_frame(const char* id, float width) noexcept {
@@ -1084,70 +1303,67 @@ float perk_row_height(const edit::CatalogItem* plug, float width, PerkDetail det
     if (detail == PerkDetail::name) {
         return pixels(kPerkRowHeight);
     }
+    // A list row's icon is as tall as its two lines, as the game lists a mod: icon and words level.
+    if (detail == PerkDetail::typed) {
+        return (pixels(kPadding) * kPerkListPaddingScale * 2.0F) + perk_lines(plug, width, detail).stack;
+    }
     const float pad = pixels(kPadding) * kPerkRowPaddingScale;
     return (pad * 2.0F) + (std::max)(badge, perk_lines(plug, width, detail).stack);
 }
 
-void draw_perk_row(const edit::CatalogItem* plug,
-                   float width,
-                   PerkDetail detail,
-                   const char* action) noexcept {
+void draw_row_rule() noexcept {
+    rule();
+    // The rule's own pixel, so the next row starts under it rather than on it.
+    ImGui::Dummy({0.0F, 1.0F});
+}
+
+void draw_perk_row(const edit::CatalogItem* plug, float width, PerkDetail detail, bool lit) noexcept {
     const float rowHeight = perk_row_height(plug, width, detail);
-    const float icon = pixels(kPerkIconExtent);
-    const float badge = icon + (pixels(kPerkBadgePadding) * 2.0F);
     const float line = ImGui::GetTextLineHeight();
-    const float gap = pixels(kPerkLineGap);
     const PerkLines lines = perk_lines(plug, width, detail);
     auto* draw = ImGui::GetWindowDrawList();
     const ImVec2 at = ImGui::GetCursorScreenPos();
 
+    // Every ground a row takes spans the whole frame, edge to edge and rule to rule.
+    float left = 0.0F;
+    float right = 0.0F;
+    frame_span(left, right);
     if (plug != nullptr && intrinsic_plug(*plug)) {
         // The game sets the intrinsic frame, and only that, on a panel of its own.
-        float left = 0.0F;
-        float right = 0.0F;
-        frame_span(left, right);
-        draw->AddRectFilled(
-            {left, at.y}, {right, at.y + rowHeight}, ImGui::GetColorU32(kIntrinsicFill));
+        draw->AddRectFilled({left, at.y}, {right, at.y + rowHeight}, ImGui::GetColorU32(kIntrinsicFill));
     }
+    if (lit) {
+        draw->AddRectFilled({left, at.y}, {right, at.y + rowHeight}, ImGui::GetColorU32(ImGuiCol_FrameBgHovered));
+    }
+    // A list row's icon is as tall as its two lines; every other row keeps the tooltip's badge.
+    const bool listed = detail == PerkDetail::typed;
+    const float badge = listed ? lines.stack : pixels(kPerkIconExtent) + (pixels(kPerkBadgePadding) * 2.0F);
     // The compact row centres its one line on the badge. A fuller row hangs its text stack from
     // the same top the badge hangs from, so a long description runs down past it.
     const bool compact = detail == PerkDetail::name;
     const float badgeTop = compact ? at.y + ((rowHeight - badge) * 0.5F)
                                    : at.y + ((rowHeight - (std::max)(badge, lines.stack)) * 0.5F);
-    // A list row shows the icon alone; the badge belongs to a fitted perk on the tooltip.
-    draw_plug_badge(plug, {at.x, badgeTop}, badge, detail != PerkDetail::typed);
+    // A row shows the perk's own icon with no round badge behind it; a list row's fills its box.
+    if (listed && plug != nullptr) {
+        (void)preview::draw(plug->iconTag, {at.x, badgeTop}, badge);
+    } else {
+        draw_plug_badge(plug, {at.x, badgeTop}, badge, false);
+    }
 
     const float textLeft = at.x + badge + pixels(kPadding);
-    float textWidth = perk_text_width(width);
+    const float textWidth = (std::max)(0.0F, at.x + width - textLeft);
     float top = compact ? at.y + ((rowHeight - line) * 0.5F) : badgeTop;
-    if (action != nullptr) {
-        // The word sits at the far end of the name line and the name gives way to it.
-        const float actionWidth = ImGui::CalcTextSize(action).x;
-        draw->AddText({at.x + width - actionWidth, top}, ImGui::GetColorU32(kMuted), action);
-        textWidth = (std::max)(0.0F, textWidth - actionWidth - pixels(kPadding));
-    }
     const std::string& name = plug != nullptr ? plug->name : std::string(kEmptySocket);
     art::clipped_text(name,
                       {textLeft, top},
                       textWidth,
                       ImGui::GetColorU32(plug != nullptr ? ImGuiCol_Text : ImGuiCol_TextDisabled));
-    if (detail == PerkDetail::full && plug != nullptr && !plug->type.empty()) {
-        // The type follows the name on its line, set small so it reads as a note on the name.
-        const float nameWidth = (std::min)(ImGui::CalcTextSize(name.c_str()).x, textWidth);
-        const float typeSize = ImGui::GetStyle().FontSizeBase * kPerkTypeScale;
-        ImGui::PushFont(nullptr, typeSize);
-        const float typeLeft = textLeft + nameWidth + pixels(kPerkTypeGap);
-        art::clipped_text(plug->type,
-                          {typeLeft, top + (line - ImGui::GetTextLineHeight())},
-                          (std::max)(0.0F, textLeft + textWidth - typeLeft),
-                          ImGui::GetColorU32(kMuted));
-        ImGui::PopFont();
-    }
-    top += line + gap;
+    // What follows the name hangs close under it, as the game sets it, not a whole gap below.
+    top += line + pixels(kPerkAboutLift);
     if (lines.type && plug != nullptr) {
-        art::clipped_text(
-            plug->type, {textLeft, top}, perk_text_width(width), ImGui::GetColorU32(kMuted));
-        top += line + gap;
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * kPerkTypeScale);
+        art::clipped_text(plug->type, {textLeft, top}, textWidth, ImGui::GetColorU32(kMuted));
+        ImGui::PopFont();
     }
     if (lines.about && plug != nullptr) {
         // Wrapped rather than clipped: what a perk does is the reason the row is this tall.
@@ -1184,6 +1400,9 @@ void draw_summary(const edit::CatalogItem& definition,
               pixels(kBandHeight),
               1.0F,
               masterworked(definition, owned));
+    if (definition.nameplateTag != 0) {
+        draw_nameplate(definition.nameplateTag);
+    }
     if (!definition.description.empty()) {
         // The flavour text leads, ruled off from the figures and rows that follow it. An item that
         // carries nothing but its description has nothing to be ruled off from.
@@ -1234,7 +1453,10 @@ void draw(const edit::CatalogItem& definition, const edit::Item* owned) noexcept
             rule();
         }
         first = false;
-        draw_perk_row(plug, pixels(kWidth), PerkDetail::name);
+        // The intrinsic frame carries its description, as the game's tooltip sets it: it is what a
+        // player hovers an exotic to read.
+        const bool intrinsic = plug != nullptr && intrinsic_plug(*plug);
+        draw_perk_row(plug, pixels(kWidth), intrinsic ? PerkDetail::full : PerkDetail::name);
     }
 
     ImGui::EndTooltip();
