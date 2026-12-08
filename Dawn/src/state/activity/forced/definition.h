@@ -216,6 +216,20 @@ constexpr ForcedDestination hijacked_opening() noexcept {
 inline constexpr ForcedDestination kHijackedOpening=hijacked_opening();
 static_assert(active(kHijackedOpening));
 
+// Spark (Red War, EDZ): the installed campaign activity is mission_rise (index 268), not the
+// Shard of the Traveler replay variant mission_sacrifice (index 11). mission_rise's bubble 1 is
+// the authored "quarantine" bubble, which the client names QUARANTINE SECTOR 236 on the HUD and
+// which matches the campaign video's Spark opening. The spawn set is left absent so the client
+// uses that bubble's own landing point.
+constexpr ForcedDestination spark_opening() noexcept {
+    ForcedDestination v{};constexpr char name[]="mission_rise";
+    for(std::size_t i=0;i<sizeof(name)-1;++i) {v.packageName[i]=name[i];}
+    v.packageNameLength=sizeof(name)-1;v.bubble=1;v.sliceSet=8;
+    v.hasBubble=v.hasSliceSet=v.enabled=true;return v;
+}
+inline constexpr ForcedDestination kSparkOpening=spark_opening();
+static_assert(active(kSparkOpening));
+
 // Package-derived Starboard Landing: bubble 8, region 64; all three spawn
 // points in set 2EA8FB98 lie inside the native helipad arrival volume.
 constexpr ForcedDestination one_au_opening() noexcept {
