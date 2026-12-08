@@ -539,4 +539,200 @@ bool commit_item_state(PendingItemState& mutation) noexcept {
     return true;
 }
 
+/**
+ * Resolves one clicked subclass entry into the character ability entry it changes.
+ *
+ * The picked node's destination bucket is computed during content extraction, because a bundled
+ * Attunement group can mix ability slots and table position alone cannot say which one a node
+ * fills. A group of up to four entries is an ordinary alternative set, so only the clicked entry
+ * routes. A wider group is a bundled tree: the four-entry run starting at the bundle boundary is
+ * routed together, after resetting every bucket the group reaches.
+ */
+bool stage_subclass_selection(const AccountState& snapshot,
+                              std::size_t characterIndex,
+                              std::uint64_t subclassInstanceSoid,
+                              std::uint8_t requestedEntry,
+                              PendingSubclassSelection& mutation) noexcept {
+    mutation = {};
+    namespace socket_lists = build_data::socket_entry_lists;
+    constexpr std::size_t kSubclassSlot =
+        static_cast<std::size_t>(authored_inventory::EquipmentSlot::subclass);
+    constexpr std::size_t kMaxAttunementBundleSize = 4;
+    if (!account::valid(snapshot) || characterIndex >= snapshot.characterCount
+        || subclassInstanceSoid == 0 || requestedEntry >= socket_lists::kEntryCapacity) {
+        return false;
+    }
+    const CharacterState& before = snapshot.characters[characterIndex];
+    if (!before.selected || before.soid == 0) {
+        return false;
+    }
+    const auto& subclass = before.equipment.slots[kSubclassSlot];
+    build_data::items::Definition subclassDefinition{};
+    item_details::Definition detail{};
+    socket_lists::EntryTable entries{};
+    if (!subclass.has_value() || subclass->instanceSoid != subclassInstanceSoid
+        || !build_data::find_item_definition_hash(subclass->definitionHash, subclassDefinition)
+        || !build_data::find_configured_item_detail(subclassDefinition.definitionIndex, detail)
+        || !build_data::find_socket_entry_table(detail.socketEntryListIndex, entries)
+        || requestedEntry >= entries.entries.size()) {
+        return false;
+    }
+
+    const socket_lists::Entry& requested = entries.entries[requestedEntry];
+    const bool superEntry = requested.kind == socket_lists::kSuperEntryKind;
+    if ((requested.plugSource == socket_lists::kNoPlugSource && !superEntry)
+        || requested.group == socket_lists::kNoEntryGroup) {
+        return false;
+    }
+
+    CharacterState after = before;
+    const auto classBucket = [](CharacterClass characterClass) noexcept {
+        switch (characterClass) {
+        case CharacterClass::hunter: return std::uint8_t{9};
+        case CharacterClass::warlock: return std::uint8_t{11};
+        default: return std::uint8_t{6};
+        }
+    }(before.characterClass);
+    const auto route = [&](std::uint8_t entryIndex) noexcept {
+        switch (entries.buckets[entryIndex]) {
+        case 0: after.grenadeAbilityEntry = entryIndex; break;
+        case 1: after.superAbilityEntry = entryIndex; break;
+        case 2: after.meleeAbilityEntry = entryIndex; break;
+        case 3: after.movementAbilityEntry = entryIndex; break;
+        case 4: break; // Sprint is fixed and not a selection.
+        default:
+            if (entries.buckets[entryIndex] == classBucket) {
+                after.classAbilityEntry = entryIndex;
+            }
+            break;
+        }
+    };
+    const auto reset = [&](std::uint8_t bucket) noexcept {
+        switch (bucket) {
+        case 0: after.grenadeAbilityEntry = kDefaultGrenadeAbilityEntry; break;
+        case 1: after.superAbilityEntry = kDefaultSuperAbilityEntry; break;
+        case 2: after.meleeAbilityEntry = kDefaultMeleeAbilityEntry; break;
+        case 3: after.movementAbilityEntry = kDefaultMovementAbilityEntry; break;
+        case 4: break;
+        default:
+            if (bucket == classBucket) {
+                after.classAbilityEntry = kDefaultClassAbilityEntry;
+            }
+            break;
+        }
+    };
+
+    std::size_t groupPopulation = 0;
+    for (std::size_t index = 0; index < entries.entries.size(); ++index) {
+        if (entries.entries[index].group == requested.group) {
+            ++groupPopulation;
+        }
+    }
+    if (groupPopulation <= kMaxAttunementBundleSize) {
+        route(requestedEntry);
+    } else {
+        for (std::size_t index = 0; index < entries.entries.size(); ++index) {
+            if (entries.entries[index].group == requested.group) {
+                reset(entries.buckets[index]);
+            }
+        }
+        std::uint8_t blockStart = requestedEntry;
+        while (blockStart > 0 && requestedEntry - blockStart < kMaxAttunementBundleSize - 1
+               && entries.entries[blockStart - 1].group == requested.group) {
+            --blockStart;
+        }
+        for (std::size_t offset = 0;
+             offset < kMaxAttunementBundleSize && blockStart + offset < entries.entries.size()
+             && entries.entries[blockStart + offset].group == requested.group;
+             ++offset) {
+            route(static_cast<std::uint8_t>(blockStart + offset));
+        }
+    }
+    if (same_character(before, after)) {
+        return false;
+    }
+
+    mutation.beforeCharacter = before;
+    mutation.afterCharacter = after;
+    mutation.accountSoid = snapshot.primarySoid;
+    mutation.characterSoid = before.soid;
+    mutation.subclassInstanceSoid = subclassInstanceSoid;
+    mutation.subclassDefinitionHash = subclassDefinition.definitionHash;
+    mutation.characterIndex = characterIndex;
+    mutation.subclassDefinitionIndex = subclassDefinition.definitionIndex;
+    mutation.requestedEntry = requestedEntry;
+    mutation.prepared = true;
+    return true;
+}
+
+/** Prepares one checked subclass socket-entry selection without publishing account State. */
+bool prepare_subclass_selection(std::uint64_t subclassInstanceSoid,
+                                std::uint8_t requestedEntry,
+                                PendingSubclassSelection& mutation) noexcept {
+    mutation = {};
+    const AccountState snapshot = account_snapshot();
+    std::size_t characterIndex = snapshot.characterCount;
+    if (account::valid(snapshot)) {
+        for (std::size_t index = 0; index < snapshot.characterCount; ++index) {
+            if (snapshot.characters[index].selected) {
+                characterIndex = index;
+                break;
+            }
+        }
+    }
+    if (characterIndex >= snapshot.characterCount
+        || !stage_subclass_selection(
+            snapshot, characterIndex, subclassInstanceSoid, requestedEntry, mutation)) {
+        mutation = {};
+        return false;
+    }
+    return true;
+}
+
+/** Commits one prepared subclass selection behind exact account and character guards. */
+bool commit_subclass_selection(PendingSubclassSelection& mutation) noexcept {
+    const PendingSubclassSelection prepared = mutation;
+    mutation = {};
+    if (!prepared.prepared || prepared.accountSoid == 0 || prepared.characterSoid == 0
+        || prepared.subclassInstanceSoid == 0 || prepared.characterIndex >= kCharacterCapacity
+        || prepared.beforeCharacter.soid != prepared.characterSoid
+        || prepared.afterCharacter.soid != prepared.characterSoid) {
+        return false;
+    }
+
+    AcquireSRWLockExclusive(&runtime::storage::g_stateLock);
+    AccountState candidate = runtime::storage::g_state.account;
+    if (prepared.characterIndex >= candidate.characterCount
+        || candidate.primarySoid != prepared.accountSoid
+        || !same_character(candidate.characters[prepared.characterIndex],
+                           prepared.beforeCharacter)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return false;
+    }
+    PendingSubclassSelection canonical{};
+    if (!stage_subclass_selection(candidate,
+                                  prepared.characterIndex,
+                                  prepared.subclassInstanceSoid,
+                                  prepared.requestedEntry,
+                                  canonical)
+        || !same_character(canonical.afterCharacter, prepared.afterCharacter)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return false;
+    }
+    candidate.characters[prepared.characterIndex] = canonical.afterCharacter;
+    family4_loadout::ResolvedLoadout checked{};
+    if (!account::valid(candidate)
+        || !family4_loadout::resolve(candidate, prepared.characterIndex, checked)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return false;
+    }
+    if (!persistence::commit_account(runtime::storage::g_state.account, candidate)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return false;
+    }
+    runtime::storage::g_state.account = candidate;
+    ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+    return true;
+}
+
 } // namespace dawn::state

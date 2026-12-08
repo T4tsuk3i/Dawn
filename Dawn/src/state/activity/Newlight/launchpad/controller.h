@@ -71,6 +71,8 @@ class Controller final : private coo::Services {
 public:
     void reset() noexcept;
     bool select(std::uint64_t,std::uint64_t now=0) noexcept;
+    /** Selects the section a resumed run starts on; zero means the full opening. */
+    void resume_section(std::uint8_t section) noexcept {resumeSection_=section;}
     bool advance(std::uint64_t,std::uint64_t,bool) noexcept;
     bool fly_in_complete(coo::Generation,std::uint64_t now) noexcept;
     bool arrival(coo::Generation,std::uint8_t,std::uint64_t) noexcept;
@@ -114,7 +116,7 @@ private:
     coo::MarkerTarget marker(std::uint32_t) const noexcept;
     std::uint64_t run_{},now_{};bool started_{},phaseFinished_{},hasPosition_{};
     std::array<std::uint64_t,3> reinforcementAt_{};std::uint64_t nextReinforcement_{};
-    std::uint8_t enteredRegions_{};
+    std::uint8_t enteredRegions_{},resumeSection_{};
     Point previous_{};
     coo::Executor executor_{};coo::LifecycleService lifecycle_{};coo::NativeActivityClock clock_{};
     coo::ObjectiveService objectives_{};coo::DialogueService<std::size(kDialogue)> dialogue_{};

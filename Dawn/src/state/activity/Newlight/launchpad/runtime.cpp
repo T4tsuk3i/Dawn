@@ -8,6 +8,9 @@
 #include "../../../../core/logging/log.h"
 #include "../../../../client/hooks/bootflow/gateway_native_read.h"
 #include "../../../../client/hooks/bootflow/coo_enemy_readiness.h"
+#include "../../../runtime/runtime.h"
+#include "../../../account/account_state.h"
+#include "../../progress/mission_progress.h"
 #include <cstdio>
 #include <mutex>
 
@@ -26,6 +29,20 @@ ghost::Phase lastGhost{ghost::Phase::dormant};std::uint8_t lastGhostNode{UINT8_M
 bool selected() noexcept {return selectedRun && selectedRun==mission_run_generation();}
 bool current() noexcept {return selected() && mission_seed_armed() && world_phase()==WorldPhase::arrived;}
 void log(std::string_view text) noexcept {core::log::write(core::log::Channel::server,core::log::Level::info,text);}
+/**
+ * Reads the newest durable checkpoint for the selected Guardian. A completed
+ * record replays the full opening; an in-progress record resumes its section.
+ */
+std::uint8_t resume_section() noexcept {
+    const auto account=account_snapshot();
+    const auto soid=account::selected_character_soid(account);
+    progress::Snapshot stored{};
+    if(soid && progress::load(soid,kPackage,stored) && !stored.completed
+        && stored.progress>0 && stored.progress<static_cast<std::int32_t>(std::size(kCheckpoints))) {
+        return static_cast<std::uint8_t>(stored.progress);
+    }
+    return 0;
+}
 bool load() noexcept {
     static std::once_flag once;
     std::call_once(once,[] {
@@ -69,7 +86,15 @@ bool prepare(std::uint64_t run,bool active) noexcept {
         return false;
     }
     if(run && selectedRun==run && document && controller.owner().run==run) {return true;}
+    const auto resume=resume_section();
+    controller.resume_section(resume);
     if(!load() || !entry.select(document->views(),controller,run,GetTickCount64())) {return false;}
+    if(resume) {
+        std::array<char,160> line{};
+        std::snprintf(line.data(),line.size(),"ev=launchpad stage=resume section=%u run=%llu",
+            static_cast<unsigned>(resume),static_cast<unsigned long long>(run));
+        log(line.data());
+    }
     selectedRun=run;lastActive=lastComplete=lastPresentation=UINT32_MAX;lastSection=UINT8_MAX;lastCinematic=cinematics::Phase::dormant;lastGhost=ghost::Phase::dormant;lastGhostNode=UINT8_MAX;stalled.reset();return true;
 }
 Frame snapshot(std::uint64_t run,std::uint64_t now,bool ready) noexcept {

@@ -53,6 +53,12 @@ struct ItemStateTransaction {
     queuez::EquipmentSwap update{};
 };
 
+/** Subclass selection and the exact QueueZ character after-image promised by its response. */
+struct SubclassSelectionTransaction {
+    state::PendingSubclassSelection pending{};
+    queuez::EquipmentSwap update{};
+};
+
 /** Character acquisition and its exact QueueZ after-image. */
 struct VendorServiceTransaction {state::vendors::Pending pending{};queuez::VendorTransaction update{};};
 
@@ -99,6 +105,7 @@ struct ServiceOutcome {
                                      EquipmentSwapTransaction,
                                      SocketPlugTransaction,
                                      ItemStateTransaction,
+                                     SubclassSelectionTransaction,
                                      ItemAcquisitionTransaction,
                                      NewlightQuestTransaction,
                                      VendorServiceTransaction,

@@ -3,6 +3,7 @@
 #include "../../client/network/consumer.h"
 #include "../../core/logging/log.h"
 #include "../bap/runtime.h"
+#include "../dim/dim_bridge.inl"
 #include "../gameplay/gameplay_runtime.h"
 #include "../http/server_http.h"
 #include "../transport/bap_listener.h"
@@ -49,6 +50,7 @@ bool initialize() noexcept {
 void service(std::uint64_t now) noexcept {
     transport::service(now);
     gameplay::service(now);
+    dim::service(now);
 }
 
 /** Unregisters Server consumers in reverse registration order. */

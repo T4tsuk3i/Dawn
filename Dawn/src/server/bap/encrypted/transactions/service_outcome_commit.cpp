@@ -162,6 +162,14 @@ bool commit(ServiceOutcome& outcome, Publication& publication) noexcept {
                                    : "ev=item_state stage=transaction_commit result=fail");
         return committed;
     }
+    if (auto* transaction = transaction_if<SubclassSelectionTransaction>(outcome)) {
+        const bool committed = state::commit_subclass_selection(transaction->pending);
+        core::log::write(core::log::Channel::server,
+                         committed ? core::log::Level::info : core::log::Level::warn,
+                         committed ? "ev=ws801 stage=commit result=ok"
+                                   : "ev=ws801 stage=commit result=fail");
+        return committed;
+    }
     if (auto* transaction = transaction_if<ProfileItemAcquisitionTransaction>(outcome)) {
         const bool committed = state::commit_profile_item_acquisition(transaction->pending);
         web_service::forest_loot::finish_pickup(transaction->pickup, committed);

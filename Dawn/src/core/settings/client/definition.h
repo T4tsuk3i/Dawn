@@ -30,6 +30,11 @@ struct Settings {
      */
     bool invertSplashScreens{true};
     /**
+     * Diagnostic. When nonzero, logs the named item's tier/bucket and every socket lane's real
+     * plug members (`ev=item_probe`) once on the next content refresh. 0 (default) does nothing.
+     */
+    std::uint32_t probeItemHash{0};
+    /**
      * Draws the title-screen filigree: two mirrored, morphing Julia medallions rendered by the
      * DLL over the title screen, under the logo and the text. On by default.
      */

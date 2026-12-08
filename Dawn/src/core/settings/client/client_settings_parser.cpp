@@ -1,3 +1,6 @@
+#include <cstdint>
+#include <limits>
+
 #include "../parser.h"
 
 namespace dawn::core::settings::parser {
@@ -12,6 +15,7 @@ bool Parser::client_settings(client::Settings& output) noexcept {
     bool hasExternalServer = false;
     bool hasCustomBootflowTextures = false;
     bool hasInvertSplashScreens = false;
+    bool hasProbeItemHash = false;
     bool hasTitleFiligree = false;
     bool hasDumpGpuEntries = false;
     bool hasFadeRelease = false;
@@ -50,6 +54,14 @@ bool Parser::client_settings(client::Settings& output) noexcept {
                 return false;
             }
             hasInvertSplashScreens = true;
+        } else if (key == "probe_item_hash") {
+            std::uint64_t value = 0;
+            if (hasProbeItemHash || !unsigned_integer(value)
+                || value > (std::numeric_limits<std::uint32_t>::max)()) {
+                return false;
+            }
+            candidate.probeItemHash = static_cast<std::uint32_t>(value);
+            hasProbeItemHash = true;
         } else if (key == "title_filigree") {
             if (hasTitleFiligree || !boolean(candidate.titleFiligree)) {
                 return false;

@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <optional>
 #include <utility>
 
+#include "../../../../core/logging/log.h"
 #include "../../../../state/unlocks/unlocks_runtime.h"
 #include "../../../../state/activity/Newlight/launchpad/quest.h"
 #include "../../../../state/account/festival_projection.h"
@@ -202,6 +204,25 @@ bool encode(const state::CharacterState& state,
                                scopedUnlocks,
                                object.progressions)) {
         return false;
+    }
+    // One-time proof that the character-level progression reached the encoded object.
+    static bool levelLogged{};
+    if (!levelLogged) {
+        for (const progression::layout::Entry& row : object.progressions) {
+            if (row.definitionIndex != 7) { continue; }
+            levelLogged = true;
+            std::array<char, 192> line{};
+            const int written = std::snprintf(
+                line.data(), line.size(),
+                "ev=character_level soid=0x%llX definition=7 lanes=%d/%d/%d",
+                static_cast<unsigned long long>(state.soid), row.values[0], row.values[1],
+                row.values[2]);
+            if (written > 0) {
+                core::log::write(core::log::Channel::client, core::log::Level::info,
+                                 {line.data(), static_cast<std::size_t>(written)});
+            }
+            break;
+        }
     }
     state::vendors::project(state.vendorProgress,object);
     object.nextInventorySerial = resolvedLoadout.nextInventorySerial;

@@ -7,15 +7,25 @@
 namespace dawn::state::activity::newlight::launchpad {
 void Controller::reset() noexcept {
     executor_.cancel(*this);lifecycle_.reset();clock_.reset();run_=now_=0;
-    started_=phaseFinished_=hasPosition_=false;enteredRegions_=0;previous_={};objectives_={};dialogue_={};
+    started_=phaseFinished_=hasPosition_=false;enteredRegions_=0;resumeSection_=0;previous_={};objectives_={};dialogue_={};
     objects_={};population_={};seen_.reset();submitted_.reset();voiceEnd_={};cinematics_={};frame_={};
     reinforcementAt_={};nextReinforcement_=0;
 }
 bool Controller::select(std::uint64_t run,std::uint64_t now) noexcept {
-    if(run && run_==run) {return true;}reset();
+    if(run && run_==run) {return true;}
+    // reset() clears the member, so keep the requested resume section first.
+    const std::uint8_t resume=resumeSection_;
+    reset();
     if(!run || !mission().valid() || !lifecycle_.begin(run,256) || !objects_.begin(owner(),kObjects)) {return false;}
     run_=run;frame_.spawnGeneration=owner().value;frame_.enabled=true;
-    cinematics_.begin(owner(),now);frame_.cinematic=cinematics_.state();
+    if(resume>0 && resume<static_cast<std::uint8_t>(Section::count)) {
+        // A durable checkpoint resumes inside its own section: skip the opening
+        // bookend, keep the sequence in gameplay so the escape bookend still runs.
+        cinematics_.resume_gameplay(owner());frame_.section=resume;
+    } else {
+        cinematics_.begin(owner(),now);
+    }
+    frame_.cinematic=cinematics_.state();
     for(std::size_t i=0;i<kSpawns.size();++i) {
         const auto& p=kSpawns[i];const auto t=p.tactical;
         population_.policy(i,{true,p.scripted?coo::EnemyIntent::idleReveal:coo::EnemyIntent::combat,t.registry,t.slot,t.row});

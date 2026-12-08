@@ -204,6 +204,8 @@ bool process(const ServiceRoute& route,
         const auto* equipmentSwap =
             web_service::mutation_if<state::PendingEquipmentSwap>(webOutcome);
         const auto* socketPlug = web_service::mutation_if<state::PendingSocketPlug>(webOutcome);
+        const auto* subclassSelection =
+            web_service::mutation_if<state::PendingSubclassSelection>(webOutcome);
         const auto* itemState = web_service::mutation_if<state::PendingItemState>(webOutcome);
         const auto* itemAcquisition =
             web_service::mutation_if<state::PendingItemAcquisition>(webOutcome);
@@ -328,6 +330,33 @@ bool process(const ServiceRoute& route,
                     return false;
                 }
                 transaction.pending = *itemState;
+            }
+        }
+        if (subclassSelection != nullptr) {
+            // The ability picks live on the character record, so the subclass screen completes at
+            // the exact Family-4 revision carrying the new character object.
+            auto& transaction = outcome.transaction.emplace<SubclassSelectionTransaction>();
+            if (!queuez::stage_equipment_swap(
+                    queuezState, subclassSelection->characterSoid, transaction.update)) {
+                core::log::write(core::log::Channel::server,
+                                 core::log::Level::warn,
+                                 "ev=ws801 stage=queuez_preflight result=fail");
+                outcome.transaction = std::monostate{};
+            } else {
+                middleware::web_service::StatusResponse status{};
+                status.value = transaction.update.after.family4Version;
+                if (!middleware::web_service::encode_response(
+                        message,
+                        middleware::web_service::ResponseShape::statusPair,
+                        status,
+                        output,
+                        written)) {
+                    core::log::write(core::log::Channel::server,
+                                     core::log::Level::warn,
+                                     "ev=ws801 stage=response result=fail");
+                    return false;
+                }
+                transaction.pending = *subclassSelection;
             }
         }
         if (itemAcquisition != nullptr) {

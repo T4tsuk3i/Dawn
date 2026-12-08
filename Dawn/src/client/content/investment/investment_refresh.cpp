@@ -2,6 +2,7 @@
 
 #include "../../../core/ui/busy/busy.h"
 #include "../../../middleware/content/packages/reader/reader.h"
+#include "../../../state/build_data/items/item_hash_probe.h"
 #include "../../../state/build_data/runtime.h"
 #include "../../../state/runtime/runtime.h"
 #include "../items/packages/build.h"
@@ -43,6 +44,7 @@ bool requires_package_sweep() noexcept {
 
 /** Publishes every installed equipment mapping domain. */
 bool refresh() noexcept {
+    state::build_data::items::ensure_item_probe();
     if (ready()) {
         // Temporary Homecoming analysis: the package pass owns the read-only launch-tag dump and
         // normally never runs after a complete cache hit.
@@ -58,8 +60,9 @@ bool refresh() noexcept {
             vendorRetryDone = true;
             (void)items::packages::build();
         }
-        const bool persisted =
-            state::ensure_profile_item_identities() && state::build_data::persist();
+        const bool persisted = state::ensure_profile_item_identities()
+                              && state::ensure_wildfire_grant()
+                              && state::build_data::persist();
         // Nothing reads a package again until the next boot, so the open files and the held
         // tables go back now rather than at process exit.
         middleware::content::packages::reader::release_caches();
@@ -76,8 +79,9 @@ bool refresh() noexcept {
     // The package pass owns the item table and must not wait on runtime content lookups.
     (void)items::packages::build();
     const bool domainsReady = ready();
-    const bool complete =
-        domainsReady && state::ensure_profile_item_identities() && state::build_data::persist();
+    const bool complete = domainsReady && state::ensure_profile_item_identities()
+                         && state::ensure_wildfire_grant()
+                         && state::build_data::persist();
     // The overlay ends with the work, not with the slice, so it spans every retry the pass needs.
     if (complete) {
         core::ui::busy::end(core::ui::busy::Task::contentExtraction);

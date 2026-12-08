@@ -16,6 +16,7 @@
 #include "../hooks/polled_input/runtime.h"
 #include "../hooks/queuez/queuez_hook_lifecycle.h"
 #include "../hooks/retail_log/retail_log_lifecycle.h"
+#include "../hooks/sense_chain_guard/sense_chain_guard.h"
 #include "../hooks/teleport/runtime.h"
 #include "../movement/movement_settings_store.h"
 #include "../player/player_settings_store.h"
@@ -105,6 +106,7 @@ bool shutdown() noexcept {
         return false;
     }
     hooks::bitmap::uninstall();
+    (void)hooks::sense_chain_guard::uninstall();
     hooks::infinite_ammo::uninstall();
     hooks::noclip::uninstall();
     hooks::queuez::uninstall();

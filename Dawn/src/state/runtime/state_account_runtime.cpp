@@ -13,11 +13,13 @@
 #include "../../core/settings/settings.h"
 #include "../../middleware/datagen/family4/loadout/loadout_resolver.h"
 #include "../build_data/runtime.h"
+#include "../build_data/vendors/service_catalog.h"
 #include "runtime.h"
 #include "state.h"
 #include "state_account_transaction_helpers.h"
 #include "storage/internal.h"
 #include "../account/festival_mask.h"
+#include "../account/inventory/placement.h"
 #include "../activity/nightfall/rules.h"
 #include "../persistence/persistence.h"
 #include "../unlocks/unlocks_runtime.h"
@@ -230,6 +232,19 @@ bool create_character(std::uint8_t characterClass,
 
     CharacterState created = *authoredTemplate;
 
+    // The authored Hunter template carries weapons, vehicle/ship and a 41-row inventory whose
+    // definitions Dawn's Family-4 character encoder cannot resolve; the select move fails at
+    // move_character_object and every later Family-4 snapshot fails at character_encode. The
+    // working templates use only the armor/class/ghost/subclass/banner/emblem/emote/finisher
+    // slots, so create from that safe subset with no extra inventory.
+    using account::inventory::EquipmentSlot;
+    created.equipment.slots[static_cast<std::size_t>(EquipmentSlot::kinetic)].reset();
+    created.equipment.slots[static_cast<std::size_t>(EquipmentSlot::energy)].reset();
+    created.equipment.slots[static_cast<std::size_t>(EquipmentSlot::heavy)].reset();
+    created.equipment.slots[static_cast<std::size_t>(EquipmentSlot::vehicle)].reset();
+    created.equipment.slots[static_cast<std::size_t>(EquipmentSlot::ship)].reset();
+    created.inventory = {};
+
     // Characters are keyed by the account SOID. Pick the first free low-byte slot so a deleted
     // middle character cannot make a later creation collide with a surviving one.
     std::uint64_t soid = 0;
@@ -285,6 +300,15 @@ bool create_character(std::uint8_t characterClass,
 
     candidate.characters[candidate.characterCount] = created;
     ++candidate.characterCount;
+    // The client addresses characters by their stable SOID order. Appending a free low-byte SOID
+    // can leave the array out of order after a middle slot was deleted, which makes the select
+    // move and Family-4 character encode fail for every slot except the first. Keep the array in
+    // ascending SOID order so the account order always matches the roster slots.
+    std::sort(candidate.characters.begin(),
+              candidate.characters.begin() + candidate.characterCount,
+              [](const CharacterState& left, const CharacterState& right) {
+                  return left.soid < right.soid;
+              });
     // Every authored character gets the shared opening flag/objective banks. Add the new
     // character to the scoped unlock table before the cutscene checks it.
     if (!unlocks::add_character(core::settings::get().initialUnlocks, soid)) {
@@ -330,6 +354,12 @@ bool delete_character(std::uint64_t characterSoid, std::uint64_t& selectedSoid) 
     }
     candidate.characters[candidate.characterCount - 1] = {};
     --candidate.characterCount;
+    // Keep roster slots ordered by SOID after the shift, for the same select/family4 reason.
+    std::sort(candidate.characters.begin(),
+              candidate.characters.begin() + candidate.characterCount,
+              [](const CharacterState& left, const CharacterState& right) {
+                  return left.soid < right.soid;
+              });
     if (wasSelected && candidate.characterCount != 0) {
         for (CharacterState& character : candidate.characters) {
             character.selected = false;
@@ -681,8 +711,8 @@ bool has_current_equipped_festival_mask(std::uint64_t characterId) noexcept {
 
 namespace {
 
-/** Optative, the legendary hand cannon Wildfire's transplanted perks are built onto. */
-constexpr std::uint32_t kWildfireBaseHash = 2'138'599'001U;
+/** Thin Line, the Void hand cannon Wildfire's transplanted perks are built onto. */
+constexpr std::uint32_t kWildfireBaseHash = 1'178'886'909U;
 
 /** True when this character already owns a Wildfire base weapon, equipped or not. */
 [[nodiscard]] bool owns_wildfire(const CharacterState& character) noexcept {
@@ -735,6 +765,95 @@ bool ensure_wildfire_grant() noexcept {
         ++character.inventory.count;
         ++character.nextInventorySerial;
         changed = true;
+    }
+    if (!changed) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return true;
+    }
+    if (!account::valid(candidate)
+        || !persistence::commit_account(runtime::storage::g_state.account, candidate)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return false;
+    }
+    runtime::storage::g_state.account = candidate;
+    ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+    return true;
+}
+
+/** Grants the installed Red War campaign pursuit so the campaign opening and cutscene can arm. */
+bool ensure_red_war_quest_grant() noexcept {
+    constexpr std::uint32_t kRedWarQuestHash = 3684627728U;
+    AcquireSRWLockExclusive(&runtime::storage::g_stateLock);
+    AccountState candidate = runtime::storage::g_state.account;
+    if (!account::valid(candidate)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        return true;
+    }
+    build_data::items::Definition questDefinition{};
+    build_data::items::details::Definition questDetail{};
+    if (!build_data::find_item_definition_hash(kRedWarQuestHash, questDefinition)
+        || !build_data::find_configured_item_detail(questDefinition.definitionIndex, questDetail)) {
+        ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);
+        core::log::write(core::log::Channel::client, core::log::Level::warn,
+                         "ev=red_war_quest stage=definition result=unresolved");
+        return true;
+    }
+    build_data::vendors::services::QuestStep step{};
+    build_data::vendors::services::Pursuit pursuit{};
+    const bool hasStep = build_data::vendors::services::ready()
+        && build_data::vendors::services::quest_step(questDefinition.definitionIndex, step);
+    const bool hasPursuit = build_data::vendors::services::ready()
+        && build_data::vendors::services::pursuit(questDefinition.definitionIndex, pursuit);
+    std::array<char, 256> line{};
+    const int written = std::snprintf(
+        line.data(), line.size(),
+        "ev=red_war_quest stage=definition item=%u index=%u step=%u slot=%u value=%d "
+        "ordinal=%u pursuit=%u objectives=%zu",
+        kRedWarQuestHash, static_cast<unsigned>(questDefinition.definitionIndex),
+        hasStep ? 1U : 0U, static_cast<unsigned>(step.slot), step.value,
+        static_cast<unsigned>(step.ordinal), hasPursuit ? 1U : 0U,
+        pursuit.objectives.size());
+    if (written > 0) {
+        core::log::write(core::log::Channel::client, core::log::Level::info,
+                         {line.data(), static_cast<std::size_t>(written)});
+    }
+    bool changed = false;
+    for (std::size_t index = 0; index < candidate.characterCount; ++index) {
+        CharacterState& character = candidate.characters[index];
+        if (!character.selected) { continue; }
+        bool owned = false;
+        for (std::size_t item = 0; item < character.inventory.count; ++item) {
+            if (character.inventory.values[item].definitionHash == kRedWarQuestHash
+                && character.inventory.values[item].quantity > 0) {
+                owned = true;
+                break;
+            }
+        }
+        if (owned || character.inventory.count >= character.inventory.values.size()) { continue; }
+        std::uint64_t freshSoid = 0;
+        if (!runtime::detail::next_item_instance_soid(candidate, freshSoid)) { continue; }
+        authored_inventory::Item item{};
+        item.instanceSoid = freshSoid;
+        item.definitionHash = kRedWarQuestHash;
+        item.level = 0;
+        item.quantity = 1;
+        item.mutationSerial = static_cast<std::int32_t>(character.nextInventorySerial);
+        item.sockets.policy = authored_inventory::SocketPolicy::nativeDefaults;
+        std::uint64_t removed = 0;
+        if (!authored_inventory::insert(character, item, removed)) { continue; }
+        ++character.nextInventorySerial;
+        changed = true;
+        std::array<char, 192> granted{};
+        const int grantLine = std::snprintf(
+            granted.data(), granted.size(),
+            "ev=red_war_quest stage=grant character=0x%llX instance=0x%llX removed=0x%llX",
+            static_cast<unsigned long long>(character.soid),
+            static_cast<unsigned long long>(item.instanceSoid),
+            static_cast<unsigned long long>(removed));
+        if (grantLine > 0) {
+            core::log::write(core::log::Channel::client, core::log::Level::info,
+                             {granted.data(), static_cast<std::size_t>(grantLine)});
+        }
     }
     if (!changed) {
         ReleaseSRWLockExclusive(&runtime::storage::g_stateLock);

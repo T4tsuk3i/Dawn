@@ -25,6 +25,27 @@ namespace dawn::state {
  */
 [[nodiscard]] bool ensure_wildfire_grant() noexcept;
 
+/** Grants the installed Red War campaign pursuit so the campaign opening and cutscene can arm. */
+[[nodiscard]] bool ensure_red_war_quest_grant() noexcept;
+
+/**
+ * Adds seasonal XP, republishes the Season/Artifact progression lanes, and persists the artifact
+ * counters. Used by verified enemy deaths and by activity rewards.
+ */
+[[nodiscard]] bool grant_seasonal_experience(std::int32_t amount) noexcept;
+
+/** Awards the fixed seasonal XP for one verified enemy death. */
+[[nodiscard]] bool grant_kill_experience() noexcept;
+
+/** Account objective slot holding the zero-based Red War campaign step. */
+inline constexpr std::uint32_t kRedWarCampaignObjectiveSlot = 6100;
+
+/** @return Current Red War quest step, clamped to the authored campaign range. */
+[[nodiscard]] std::int32_t red_war_campaign_step() noexcept;
+
+/** Persists one Red War quest step. */
+[[nodiscard]] bool set_red_war_campaign_step(std::int32_t step) noexcept;
+
 /** Direction of one checked character equipment mutation. */
 enum class EquipmentMutationKind : std::uint8_t {
     none,
@@ -255,6 +276,22 @@ struct PendingSocketPlug {
     std::uint8_t materialRequirementCount{};
     bool profileChanged{};
     bool targetEquipped{};
+    bool prepared{};
+};
+
+/** Prepared subclass socket-entry selection for the selected character's equipped subclass. */
+struct PendingSubclassSelection {
+    /** Exact prepare-time character view used as the commit staleness guard. */
+    CharacterState beforeCharacter{};
+    /** Canonical after-image. Only the authored ability-entry fields differ. */
+    CharacterState afterCharacter{};
+    std::uint64_t accountSoid{};
+    std::uint64_t characterSoid{};
+    std::uint64_t subclassInstanceSoid{};
+    std::uint32_t subclassDefinitionHash{};
+    std::size_t characterIndex{};
+    std::uint16_t subclassDefinitionIndex{};
+    std::uint8_t requestedEntry{};
     bool prepared{};
 };
 
@@ -598,6 +635,21 @@ struct ProfileExchangePayout {
                                       std::uint16_t targetDefinitionIndex,
                                       std::uint32_t flags,
                                       PendingItemState& mutation) noexcept;
+
+/**
+ * Prepares one checked opcode-801 subclass socket-entry selection without publishing State.
+ * Writes the character-level ability entry the clicked node reaches.
+ * @param subclassInstanceSoid Selected character's equipped subclass instance key.
+ * @param requestedEntry Zero-based socket-entry index carried by the request.
+ * @param mutation Gets the checked before/after images without changing account State.
+ * @return True when the instance, entry and resulting selection are valid and change State.
+ */
+[[nodiscard]] bool prepare_subclass_selection(std::uint64_t subclassInstanceSoid,
+                                              std::uint8_t requestedEntry,
+                                              PendingSubclassSelection& mutation) noexcept;
+
+/** Commits one prepared subclass selection behind an exact character staleness guard. */
+[[nodiscard]] bool commit_subclass_selection(PendingSubclassSelection& mutation) noexcept;
 
 /** Commits one prepared item-state change behind an exact full-character staleness guard. */
 [[nodiscard]] bool commit_item_state(PendingItemState& mutation) noexcept;

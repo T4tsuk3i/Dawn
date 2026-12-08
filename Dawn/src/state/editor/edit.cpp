@@ -3,6 +3,7 @@
 #include "../persistence/persistence.h"
 #include "../account/inventory/placement.h"
 #include "../equipment/light/definition.h"
+#include "../runtime/state_item_random_roll.h"
 #include <algorithm>
 #include <cstdio>
 #include <limits>
@@ -283,6 +284,12 @@ bool give(Draft& draft, const Catalog& catalog, std::size_t characterIndex, std:
         if (quantity > (instanced ? 1 : definition->detail.maxStackSize)) { error = "The quantity exceeds this item's stack limit."; return false; }
         if (character.inventory.count >= character.inventory.values.size() || !inv::has_room(character, bucket.bucketId)) { error = "This inventory slot is full. Free a space before adding an item."; return false; }
         Item item; item.definitionHash = hash; item.level = power; item.quantity = quantity;
+        // The armory is also the local Collections surface: give every grant the same stable
+        // roll a Collections pull gets, so the item has concrete perks and armour has stats.
+        const auto staticSeed =
+            static_cast<std::uint64_t>(hash) * 0x9E3779B97F4A7C15ULL ^ 0x5EEDC0FFEEULL;
+        (void)runtime::detail::roll_static_bytes(
+            item, definition->definition, definition->detail, staticSeed);
         if (!persistence::next_item_instance_soid(*staged, item.instanceSoid) || !bump(character, item)) { error = "Could not allocate an item identity."; return false; }
         character.inventory.values[character.inventory.count++] = item;
         if (shouldEquip && !equip_character(character, catalog, item.instanceSoid, error)) return false;

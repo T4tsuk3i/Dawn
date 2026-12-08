@@ -138,37 +138,9 @@ bool commit_newlight_quest(PendingNewlightQuest& p) noexcept {
     ReleaseSRWLockExclusive(&g_stateLock);p={};return ok;
 }
 bool prepare_newlight_start(AccountState& account) noexcept {
-    if(!account::valid(account)) {return false;}
-    auto candidate=account;
-    constexpr account::inventory::EquipmentSlot kUnequippedAtResurrection[]{
-        account::inventory::EquipmentSlot::kinetic,
-        account::inventory::EquipmentSlot::energy,
-        account::inventory::EquipmentSlot::heavy,
-        account::inventory::EquipmentSlot::vehicle,
-        account::inventory::EquipmentSlot::ship,
-    };
-    for(std::size_t ci=0;ci<candidate.characterCount;++ci) {
-        auto& character=candidate.characters[ci];if(q::step(character)!=0 || q::escaped(character)) {continue;}
-        // Character selection still needs the Guardian's authored armor, Ghost,
-        // subclass and identity rows. New Light begins without weapons or travel
-        // gear; the mission grants those through its native pickups and rewards.
-        for(const auto slot:kUnequippedAtResurrection) {
-            character.equipment.slots[static_cast<std::size_t>(slot)].reset();
-        }
-        std::size_t kept{};
-        for(std::size_t i=0;i<character.inventory.count;++i) {
-            const auto item=character.inventory.values[i];
-            // Keep only the Pursuit that opts this Guardian into Launchpad. The
-            // authored test inventory must not leak weapons or completed gear
-            // into the resurrection sequence.
-            if(!item.postmaster && item.definitionHash==q::kEscapeCosmodrome) {
-                character.inventory.values[kept++]=item;
-            }
-        }
-        std::fill(character.inventory.values.begin()+kept,character.inventory.values.end(),account::inventory::Item{});
-        character.inventory.count=kept;
-    }
-    if(!account::valid(candidate)) {return false;}
-    account=candidate;return true;
+    // The New Light opening is selected by the start-destination row from the Pursuit state.
+    // Keep the Guardian's authored loadout: the resurrection sequence plays with the equipped
+    // weapons, armor and travel gear instead of stripping them for a weaponless intro.
+    return account::valid(account);
 }
 }

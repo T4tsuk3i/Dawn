@@ -1349,6 +1349,17 @@ RosterOutcome build_roster_snapshot(Session& session,
         snapshot.launchpad=state::activity::newlight::launchpad::snapshot(state::activity::mission_run_generation(),GetTickCount64(),state::activity::mission_seed_armed());
         snapshot.missionCompletion=snapshot.launchpad.completion;snapshot.gameplayClockTicks=snapshot.launchpad.gameplayClockTicks;
         launchpad_roster::movies(scratch,snapshot.roster,snapshot.launchpad.cinematic);
+        // Durably record the section checkpoint so a later launch resumes there. The
+        // completion latch keeps a finished mission replaying from the exterior.
+        if(snapshot.launchpad.enabled
+            && snapshot.launchpad.section<std::size(state::activity::newlight::launchpad::kCheckpoints)) {
+            const auto& point=state::activity::newlight::launchpad::kCheckpoints[snapshot.launchpad.section];
+            if(!state::activity::progress::observe(missionCharacterSoid,name,
+                    selection.activityIndex,point.spawnSet,point.region,
+                    snapshot.launchpad.section,snapshot.launchpad.finished)) {
+                return RosterOutcome::noGroups;
+            }
+        }
     }
     if(hijackedPrepared) {
         std::uint32_t failedKey{};

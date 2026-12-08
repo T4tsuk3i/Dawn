@@ -66,6 +66,19 @@ void shutdown() noexcept;
 [[nodiscard]] bool backup_for_editor() noexcept;
 
 /**
+ * Runs SQLite's quick integrity check without changing account state.
+ * @return True when SQLite reports "ok"; a failed check is logged and leaves the database open.
+ */
+[[nodiscard]] bool self_test() noexcept;
+
+/**
+ * Flushes the WAL, refreshes the query planner, and writes `player-state.backup.db` beside the
+ * live database. Called during shutdown and safe to call from the refresh path.
+ * @return True when the checkpoint and backup both complete.
+ */
+[[nodiscard]] bool checkpoint_and_backup() noexcept;
+
+/**
  * Durably replaces the normalized account snapshot under a database revision guard. The caller
  * must publish `after` to process memory only after this succeeds.
  */
@@ -126,6 +139,9 @@ void shutdown() noexcept;
                                 bool& found,
                                 MissionRecord& record) noexcept;
 [[nodiscard]] bool store_mission(const MissionRecord& record) noexcept;
+
+/** Replaces the durable family-5 flag/value override lists in one transaction. */
+[[nodiscard]] bool store_family5(const Family5State& family) noexcept;
 
 /** Atomically commits a reward/account change and its mission checkpoint/completion. */
 [[nodiscard]] bool commit_account_and_mission(const AccountState& before,

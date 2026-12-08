@@ -335,8 +335,12 @@ static bool prepare_item_acquisition_impl(
     acquired.quantity = 1;
     acquired.mutationSerial = static_cast<std::int32_t>(after.nextInventorySerial++);
     acquired.sockets.policy = authored_inventory::SocketPolicy::nativeDefaults;
-    // Collections reclaims retain their fixed roll. Direct rewards share installed legal pools.
-    if (!hasCollectible && options.allowRandomRoll) {
+    // Collections reclaims use a stable seed, so the same definition always returns the same
+    // weapon perks and armour stat spread. Direct rewards keep the installed legal pools and
+    // fold in their fresh instance id. Exotics refuse both paths and keep their authored roll.
+    const bool collectionPull = source == AcquisitionSource::collections;
+    const bool randomReward = !hasCollectible && options.allowRandomRoll;
+    if (collectionPull || randomReward) {
         item_details::Definition detail{};
         if (!build_data::find_configured_item_detail(grantedDefinition.definitionIndex, detail)
             || detail.definitionHash != definitionHash || detail.bucketId != grantedDefinition.bucketId) {
@@ -344,9 +348,19 @@ static bool prepare_item_acquisition_impl(
                                before.soid, instanceSoid, before.inventory.count, 0, 0, 0);
             return false;
         }
-        const auto seed = options.seed != 0 ? options.seed
-            : static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-        (void)roll_random_bytes(acquired, grantedDefinition, detail, seed);
+        if (collectionPull) {
+            // Stable, definition-keyed entropy, so every source that can pull this hash returns
+            // the same perks and stat spread. The constant only separates this stream from any
+            // other use of the same hash; it is not user-visible.
+            const auto seed =
+                static_cast<std::uint64_t>(definitionHash) * 0x9E3779B97F4A7C15ULL
+                ^ 0x5EEDC0FFEEULL;
+            (void)roll_static_bytes(acquired, grantedDefinition, detail, seed);
+        } else {
+            const auto seed = options.seed != 0 ? options.seed
+                : static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+            (void)roll_random_bytes(acquired, grantedDefinition, detail, seed);
+        }
     }
     if(!authored_inventory::insert(after,acquired,removed)) {return false;}
     const std::size_t inventoryIndex=after.inventory.count-1;

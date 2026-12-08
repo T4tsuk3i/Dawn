@@ -26,6 +26,7 @@
 #include "../hooks/polled_input/runtime.h"
 #include "../hooks/queuez/queuez_hook_lifecycle.h"
 #include "../hooks/retail_log/retail_log_lifecycle.h"
+#include "../hooks/sense_chain_guard/sense_chain_guard.h"
 #include "../hooks/teleport/runtime.h"
 #include "../patterns/registry.h"
 #include "../targets/game.h"
@@ -180,6 +181,8 @@ void clear_game_targets() noexcept {
     // The bitmap reference guard puts the none sentinel in place of a reference outside tag
     // space. Without it the widget's stored-reference reader faults.
     (void)hooks::bitmap::install();
+    // A freed sense record can cycle the native chain walk and hold the frame graph shut.
+    (void)hooks::sense_chain_guard::install();
     content::investment::worker::activate();
     return true;
 }

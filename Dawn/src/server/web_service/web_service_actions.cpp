@@ -19,6 +19,7 @@
 #include "../../middleware/web_service/messages/opcode402.h"
 #include "../../middleware/web_service/messages/opcode403.h"
 #include "../../middleware/web_service/messages/opcode406.h"
+#include "../../middleware/web_service/messages/opcode801.h"
 #include "../../middleware/web_service/messages/opcode504.h"
 #include "../../middleware/web_service/messages/opcode903.h"
 #include "../../middleware/web_service/messages/opcode901/opcode901_codec.h"
@@ -466,9 +467,59 @@ void mutate_equipped_socket_plug(const middleware::web_service::Message& message
     }
 }
 
+/** Parses and prepares one exact opcode-801 subclass node selection. */
+void mutate_subclass_selection(const middleware::web_service::Message& message,
+                               Outcome& outcome) noexcept {
+    middleware::web_service::messages::opcode801::Request request{};
+    if (!middleware::web_service::messages::opcode801::parse_request(message, request)) {
+        core::log::write(core::log::Channel::server,
+                         core::log::Level::warn,
+                         "ev=ws801 stage=parse result=fail");
+        return;
+    }
+    state::PendingSubclassSelection mutation{};
+    if (!state::prepare_subclass_selection(
+            request.subclassInstanceSoid, request.socketEntry, mutation)) {
+        std::array<char, 224> line{};
+        const int count = std::snprintf(
+            line.data(),
+            line.size(),
+            "ev=ws801 stage=prepare result=fail transaction=%u instance=0x%llX entry=%u",
+            static_cast<unsigned>(message.transactionId),
+            static_cast<unsigned long long>(request.subclassInstanceSoid),
+            static_cast<unsigned>(request.socketEntry));
+        if (count > 0) {
+            core::log::write(core::log::Channel::server,
+                             core::log::Level::warn,
+                             {line.data(), static_cast<std::size_t>(count)});
+        }
+        return;
+    }
+    outcome.mutation = mutation;
+    std::array<char, 256> line{};
+    const int count = std::snprintf(
+        line.data(),
+        line.size(),
+        "ev=ws801 stage=prepare result=ok transaction=%u character=0x%llX instance=0x%llX "
+        "entry=%u move=%u grenade=%u super=%u melee=%u class=%u",
+        static_cast<unsigned>(message.transactionId),
+        static_cast<unsigned long long>(mutation.characterSoid),
+        static_cast<unsigned long long>(mutation.subclassInstanceSoid),
+        static_cast<unsigned>(mutation.requestedEntry),
+        static_cast<unsigned>(mutation.afterCharacter.movementAbilityEntry),
+        static_cast<unsigned>(mutation.afterCharacter.grenadeAbilityEntry),
+        static_cast<unsigned>(mutation.afterCharacter.superAbilityEntry),
+        static_cast<unsigned>(mutation.afterCharacter.meleeAbilityEntry),
+        static_cast<unsigned>(mutation.afterCharacter.classAbilityEntry));
+    if (count > 0) {
+        core::log::write(core::log::Channel::server,
+                         core::log::Level::info,
+                         {line.data(), static_cast<std::size_t>(count)});
+    }
+}
+
 /** Parses and prepares one complete accumulated item-state value from opcode 406. */
-void mutate_item_state(const middleware::web_service::Message& message, Outcome& outcome) noexcept {
-    middleware::web_service::messages::opcode406::Request request{};
+void mutate_item_state(const middleware::web_service::Message& message, Outcome& outcome) noexcept {    middleware::web_service::messages::opcode406::Request request{};
     if (!middleware::web_service::messages::opcode406::parse_request(message, request)) {
         std::array<char, 224> line{};
         const int count = std::snprintf(

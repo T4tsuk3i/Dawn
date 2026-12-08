@@ -31,6 +31,7 @@ struct Outcome {
                                   state::PendingProfileItemAcquisition,
                                   state::PendingItemDismantle,
                                   state::PendingSocketPlug,
+                                  state::PendingSubclassSelection,
                                   state::PendingItemState>;
     Mutation mutation{};
 };

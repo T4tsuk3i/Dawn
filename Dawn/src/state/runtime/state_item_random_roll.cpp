@@ -29,27 +29,45 @@ constexpr std::size_t kMaxLaneCandidates = 64;
 constexpr std::uint16_t kTraitSocketType = 92;
 /**
  * Native equipment slots of the three character weapon slots. The slot numbers are not the
- * semantic order the UI shows: kinetic is 7, energy 8, heavy 9.
+ * semantic order the UI shows: kinetic is 7, energy 8, heavy 9. Armour occupies 0 through 4
+ * (helmet, gauntlets, chest, legs, class item).
  */
 constexpr std::int8_t kFirstWeaponEquipmentSlot = 7;
 constexpr std::int8_t kLastWeaponEquipmentSlot = 9;
+constexpr std::int8_t kFirstArmorEquipmentSlot = 0;
+constexpr std::int8_t kLastArmorEquipmentSlot = 4;
 
 /**
- * Only a character weapon carries the randomized perk columns a roll is meant to fill. Armour,
- * cosmetics and every profile-owned row keep the curated plugs their definition ships with, so
- * they are refused here rather than in each caller.
+ * Only character weapons and armour carry the randomized columns a roll is meant to fill. A
+ * weapon roll picks its perk columns; an armour roll picks the stat-allocation columns, which is
+ * what gives a reacquired piece a concrete stat spread. Cosmetics, ghosts, vehicles, ships,
+ * subclasses and every profile-owned row keep the curated plugs their definition ships with.
  * @param bucketId Installed inventory bucket of the acquired definition.
- * @return True when the bucket is one of the three character weapon slots.
+ * @return True when the bucket is a character weapon or armour slot.
  */
-[[nodiscard]] bool weapon_bucket(std::uint8_t bucketId) noexcept {
+[[nodiscard]] bool rollable_bucket(std::uint8_t bucketId) noexcept {
     namespace buckets = build_data::inventory::buckets;
     buckets::Descriptor descriptor{};
     if (!build_data::find_inventory_bucket_descriptor(bucketId, descriptor) ||
         descriptor.arraySelector != buckets::ArraySelector::character) {
         return false;
     }
-    return descriptor.equipmentSlot >= kFirstWeaponEquipmentSlot &&
-           descriptor.equipmentSlot <= kLastWeaponEquipmentSlot;
+    const std::int8_t slot = descriptor.equipmentSlot;
+    return (slot >= kFirstWeaponEquipmentSlot && slot <= kLastWeaponEquipmentSlot)
+           || (slot >= kFirstArmorEquipmentSlot && slot <= kLastArmorEquipmentSlot);
+}
+
+/**
+ * @param bucketId Installed inventory bucket of the acquired definition.
+ * @return True when the bucket is a character armour slot.
+ */
+[[nodiscard]] bool armor_bucket(std::uint8_t bucketId) noexcept {
+    namespace buckets = build_data::inventory::buckets;
+    buckets::Descriptor descriptor{};
+    return build_data::find_inventory_bucket_descriptor(bucketId, descriptor)
+           && descriptor.arraySelector == buckets::ArraySelector::character
+           && descriptor.equipmentSlot >= kFirstArmorEquipmentSlot
+           && descriptor.equipmentSlot <= kLastArmorEquipmentSlot;
 }
 
 /**
@@ -136,15 +154,17 @@ struct RollPool {
 
 } // namespace
 
-bool roll_random_bytes(authored_inventory::Item& item, const items::Definition& itemDefinition,
-                       const item_details::Definition& itemDetail, std::uint64_t seed) noexcept {
+bool roll_bytes(authored_inventory::Item& item, const items::Definition& itemDefinition,
+                const item_details::Definition& itemDetail, std::uint64_t seed,
+                bool includeInstance) noexcept {
     if (itemDetail.ordinarySocketState != item_details::OrdinarySocketState::present ||
         itemDetail.ordinarySocketCount == 0) {
         return false;
     }
-    if (!weapon_bucket(itemDefinition.bucketId)) {
+    if (!rollable_bucket(itemDefinition.bucketId)) {
         return false;
     }
+    const bool armor = armor_bucket(itemDefinition.bucketId);
     // An exotic ships one authored roll, so leaving its bytes zero is the correct outcome.
     if (itemDefinition.tier == static_cast<std::uint8_t>(items::Tier::exotic)) {
         return false;
@@ -156,10 +176,10 @@ bool roll_random_bytes(authored_inventory::Item& item, const items::Definition& 
         return false;
     }
 
-    // The instance is folded in after the caller's seed is mixed, never XORed into it raw. A
-    // caller that already put the instance in its seed would otherwise cancel it back out and
-    // leave the roll keyed on the seed's remaining entropy alone.
-    std::uint64_t stream = mix(mix(seed) ^ item.instanceSoid);
+    // Random drops fold the instance in after the caller's seed is mixed, never XORed into it
+    // raw. A static Collections roll omits it so the same definition always yields the same
+    // perks and stat spread regardless of which instance was allocated.
+    std::uint64_t stream = includeInstance ? mix(mix(seed) ^ item.instanceSoid) : mix(seed);
     for (std::size_t index = 0; index < item.randomRoll.size(); ++index) {
         stream = mix(stream ^ (static_cast<std::uint64_t>(index) << 56U));
         // The high byte carries the most avalanche, so it is the one worth keeping.
@@ -204,12 +224,14 @@ bool roll_random_bytes(authored_inventory::Item& item, const items::Definition& 
         (void)build_data::visit_socket_plug_pool(itemDefinition.definitionIndex,
                                                  static_cast<std::uint8_t>(lane),
                                                  &collect_masterwork_candidate, &masterworkScan);
-        const bool masterworkSocket = masterworkScan.count != 0;
+        // Armour's randomized lanes are stat-allocation packages, which live in the mod bucket.
+        // They are not weapon masterwork stat plugs, so the masterwork branch is weapon-only.
+        const bool masterworkSocket = !armor && masterworkScan.count != 0;
         if (!masterworkSocket) {
             if (roll.count < 1) {
                 continue;
             }
-            if (hasInitialPlug && !is_perk_lane(initialPlugIndex)) {
+            if (!armor && hasInitialPlug && !is_perk_lane(initialPlugIndex)) {
                 continue;
             }
         }
@@ -325,6 +347,16 @@ bool roll_random_bytes(authored_inventory::Item& item, const items::Definition& 
                          {line.data(), static_cast<std::size_t>(count)});
     }
     return true;
+}
+
+bool roll_random_bytes(authored_inventory::Item& item, const items::Definition& itemDefinition,
+                       const item_details::Definition& itemDetail, std::uint64_t seed) noexcept {
+    return roll_bytes(item, itemDefinition, itemDetail, seed, true);
+}
+
+bool roll_static_bytes(authored_inventory::Item& item, const items::Definition& itemDefinition,
+                       const item_details::Definition& itemDetail, std::uint64_t seed) noexcept {
+    return roll_bytes(item, itemDefinition, itemDetail, seed, false);
 }
 
 } // namespace dawn::state::runtime::detail

@@ -869,6 +869,67 @@ void observe_allocators(const AccountState& account) noexcept {
         &&sqlite3_bind_int(statement.value,7,record.completed)==SQLITE_OK&&bind_i64(statement.value,8,record.updatedUtc)&&step_done(statement.value);
 }
 
+/** Runs SQLite's quick check while the caller already owns the database lock. */
+[[nodiscard]] bool self_test_locked() noexcept {
+    if (database == nullptr) {
+        return false;
+    }
+    Statement check{"PRAGMA quick_check"};
+    bool ok = check.ready() && sqlite3_step(check.value) == SQLITE_ROW;
+    const auto* text = ok ? sqlite3_column_text(check.value, 0) : nullptr;
+    ok = ok && text != nullptr
+         && std::strcmp(reinterpret_cast<const char*>(text), "ok") == 0;
+    std::array<char, 320> line{};
+    const int written = std::snprintf(line.data(), line.size(),
+        "ev=persistence stage=self_test result=%s detail=%s",
+        ok ? "ok" : "fail", text ? reinterpret_cast<const char*>(text) : "unavailable");
+    if (written > 0) {
+        core::log::write(core::log::Channel::state,
+                         ok ? core::log::Level::info : core::log::Level::error,
+                         {line.data(), static_cast<std::size_t>(written)});
+    }
+    return ok;
+}
+
+/** Flushes the WAL and writes a consistent backup while the caller owns the database lock. */
+[[nodiscard]] bool checkpoint_and_backup_locked() noexcept {
+    if (database == nullptr) {
+        return false;
+    }
+    int logFrames = 0;
+    int checkpointed = 0;
+    const int checkpoint = sqlite3_wal_checkpoint_v2(
+        database, nullptr, SQLITE_CHECKPOINT_TRUNCATE, &logFrames, &checkpointed);
+    const bool optimized = execute("PRAGMA optimize");
+    bool copied = false;
+    core::path::Buffer target{};
+    if (core::path::artifact_file(L"player-state.backup.db", target)) {
+        (void)DeleteFileW(target.chars.data());
+        sqlite3* backup = nullptr;
+        if (sqlite3_open16(target.chars.data(), &backup) == SQLITE_OK) {
+            sqlite3_backup* job = sqlite3_backup_init(backup, "main", database, "main");
+            const int step = job ? sqlite3_backup_step(job, -1) : SQLITE_ERROR;
+            const int finish = job ? sqlite3_backup_finish(job) : SQLITE_ERROR;
+            const int closed = sqlite3_close(backup);
+            copied = step == SQLITE_DONE && finish == SQLITE_OK && closed == SQLITE_OK;
+        } else if (backup != nullptr) {
+            (void)sqlite3_close(backup);
+        }
+    }
+    std::array<char, 256> line{};
+    const int written = std::snprintf(line.data(), line.size(),
+        "ev=persistence stage=checkpoint result=%s frames=%d checkpointed=%d backup=%s",
+        checkpoint == SQLITE_OK && copied ? "ok" : "fail", logFrames, checkpointed,
+        copied ? "ok" : "fail");
+    if (written > 0) {
+        core::log::write(core::log::Channel::state,
+                         checkpoint == SQLITE_OK && copied ? core::log::Level::info
+                                                           : core::log::Level::error,
+                         {line.data(), static_cast<std::size_t>(written)});
+    }
+    return checkpoint == SQLITE_OK && optimized && copied;
+}
+
 } // namespace
 
 bool initialize(void* module,const AccountState& legacyAccount,const unlocks::Table& legacyUnlocks,
@@ -927,11 +988,17 @@ bool initialize(void* module,const AccountState& legacyAccount,const unlocks::Ta
     }
     loadedUnlocks.accountSoid=loadedAccount.primarySoid;
     observe_allocators(loadedAccount);
+    // A corrupt database still opens, but the failure is visible before any account write.
+    (void)self_test_locked();
     return true;
 }
 
 void shutdown() noexcept {
-    Lock lock;(void)sqlite3_close_v2(database);database=nullptr;memoryOnly=false;accountRevision=0;rewardEpoch=0;
+    Lock lock;
+    if (database != nullptr) {
+        (void)checkpoint_and_backup_locked();
+    }
+    (void)sqlite3_close_v2(database);database=nullptr;memoryOnly=false;accountRevision=0;rewardEpoch=0;
     nextItemSoid=kFirstGeneratedItemSoid;nextProfileItemSoid=kFirstProfileItemSoid;
 }
 
@@ -958,6 +1025,32 @@ bool backup_for_editor() noexcept {
     const int finished = job ? sqlite3_backup_finish(job) : SQLITE_ERROR;
     const int closed = sqlite3_close(backup);
     return copied == SQLITE_DONE && finished == SQLITE_OK && closed == SQLITE_OK;
+}
+
+bool self_test() noexcept {
+    Lock lock;
+    return memoryOnly || self_test_locked();
+}
+
+bool checkpoint_and_backup() noexcept {
+    Lock lock;
+    return memoryOnly || checkpoint_and_backup_locked();
+}
+
+bool store_family5(const Family5State& family) noexcept {
+    Lock lock;
+    if (memoryOnly) {
+        return true;
+    }
+    if (database == nullptr) {
+        return false;
+    }
+    if (!begin() || !execute("DELETE FROM family5_flags;DELETE FROM family5_values")
+        || !write_family5(family) || !commit()) {
+        rollback();
+        return false;
+    }
+    return true;
 }
 
 bool commit_account(const AccountState& before,const AccountState& after) noexcept {
