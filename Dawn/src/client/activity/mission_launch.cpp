@@ -17,6 +17,10 @@
 #include "../../state/activity/gateway_intro.h"
 #include "../../state/activity/vanilla/homecoming/prologue.h"
 #include "../../state/activity/vanilla/homecoming/continuation.h"
+#include "../../state/activity/Newlight/launchpad/mission.h"
+#include "../../state/activity/progress/mission_progress.h"
+#include "../../state/account/account_state.h"
+#include "../../state/runtime/runtime.h"
 #include "../../state/activity/destination/activity_destination_snapshot.h"
 #include "../../core/logging/log.h"
 
@@ -148,10 +152,49 @@ bool request_opening(std::size_t mission) noexcept {
 bool request_variant(std::size_t mission, state::activity::strikes::Difficulty difficulty) noexcept {
     return request_variant(mission, difficulty, state::activity::nightfall::defaults(difficulty));
 }
+/**
+ * Re-targets a New Light launch at the Guardian's last durable section checkpoint.
+ * The native controller reads the same record, so the arrival bubble and the resumed
+ * section stay in step. A completed record, or an unsupported checkpoint, keeps the
+ * authored exterior opening.
+ */
+void resume_newlight(openings::Route& route) noexcept {
+    namespace launchpad = state::activity::newlight::launchpad;
+    namespace progress = state::activity::progress;
+    if (destination_name(route.destination) != launchpad::kPackage) { return; }
+    const auto account = state::account_snapshot();
+    const auto character = state::account::selected_character_soid(account);
+    progress::Snapshot stored{};
+    if (!character || !progress::load(character, launchpad::kPackage, stored)
+        || stored.completed || stored.progress <= 0
+        || stored.progress >= static_cast<std::int32_t>(std::size(launchpad::kCheckpoints))) {
+        return;
+    }
+    const auto section = static_cast<std::size_t>(stored.progress);
+    const auto& point = launchpad::kCheckpoints[section];
+    forced::ForcedDestination resumed = route.destination;
+    resumed.bubble = section == 0 ? 3 : section < 3 ? 0 : section == 3 ? 1 : 2;
+    resumed.sliceSet = point.region;
+    resumed.spawnSetHash = point.spawnSet;
+    resumed.hasBubble = resumed.hasSliceSet = resumed.hasSpawnSetHash = resumed.enabled = true;
+    if (validate_manual(resumed, g_manualScratch) != ManualError::none) {
+        core::log::write(core::log::Channel::client, core::log::Level::warn,
+            "ev=mission_launch stage=resume result=unavailable reason=checkpoint");
+        return;
+    }
+    route.destination = resumed;
+    std::array<char, 192> line{};
+    (void)std::snprintf(line.data(), line.size(),
+        "ev=mission_launch stage=resume mission=launchpad section=%zu bubble=%u slice=%u spawn=%08X",
+        section, static_cast<unsigned>(resumed.bubble),
+        static_cast<unsigned>(resumed.sliceSet), resumed.spawnSetHash);
+    core::log::write(core::log::Channel::client, core::log::Level::info, line.data());
+}
 bool request_variant(std::size_t mission, state::activity::strikes::Difficulty difficulty,
                      state::activity::nightfall::Options options) noexcept {
-    const auto route = openings::resolve(mission, state::build_data::activities::entries(), difficulty);
+    auto route = openings::resolve(mission, state::build_data::activities::entries(), difficulty);
     if (!route.valid()) { return false; }
+    resume_newlight(route);
     AcquireSRWLockExclusive(&g_lock);
     if (g_state.busy || g_state.inMission) { ReleaseSRWLockExclusive(&g_lock); return false; }
     g_state = {Status::requested, route.transport, true, true, route.destination, true};
@@ -209,6 +252,59 @@ void poll() noexcept {
         g_state.status = Status::idle;
     }
     ReleaseSRWLockExclusive(&g_lock);
+    // Red War quest progression: a completed campaign mission returns to orbit. Advance the
+    // current step once the activity that just ended is the activity assigned to that step.
+    static bool g_campaignWasInMission = false;
+    static std::int16_t g_campaignActivity = -1;
+    if (inMission && !g_campaignWasInMission) {
+        g_campaignActivity = actual.activityIndex;
+    }
+    if (!inMission && g_campaignWasInMission) {
+        const std::int32_t step = state::red_war_campaign_step();
+        if (step >= 0 && step < static_cast<std::int32_t>(openings::kRedWarOrder.size())
+            && g_campaignActivity == static_cast<std::int16_t>(openings::red_war_activity(step))) {
+            if (state::set_red_war_campaign_step(step + 1)) {
+                std::array<char, 160> line{};
+                const int written = std::snprintf(
+                    line.data(), line.size(),
+                    "ev=red_war_campaign stage=advance from=%d to=%d activity=%d",
+                    step, step + 1, static_cast<int>(g_campaignActivity));
+                if (written > 0) {
+                    core::log::write(core::log::Channel::client, core::log::Level::info,
+                                     {line.data(), static_cast<std::size_t>(written)});
+                }
+            }
+        }
+        g_campaignActivity = -1;
+    }
+    g_campaignWasInMission = inMission;
+    // A fresh Red War account begins in orbit. After the orbit UI settles, launch the opening
+    // campaign mission automatically so Homecoming is the thing that starts the campaign.
+    static std::uint64_t g_campaignOrbitSince = 0;
+    static bool g_campaignAutoRequested = false;
+    if (!g_campaignAutoRequested && !state.busy && !inMission && currentStep == 29
+        && state::red_war_campaign_step() == 0) {
+        if (g_campaignOrbitSince == 0) {
+            g_campaignOrbitSince = now();
+        } else if (now() - g_campaignOrbitSince >= 6000) {
+            const bool requested = request_variant(
+                openings::kRedWarOrder[0], state::activity::strikes::Difficulty::standard);
+            g_campaignAutoRequested = requested;
+            g_campaignOrbitSince = 0;
+            std::array<char, 160> line{};
+            const int written = std::snprintf(
+                line.data(), line.size(),
+                "ev=red_war_campaign stage=auto_launch result=%s activity=%u",
+                requested ? "requested" : "failed",
+                static_cast<unsigned>(openings::red_war_activity(0)));
+            if (written > 0) {
+                core::log::write(core::log::Channel::client, core::log::Level::info,
+                                 {line.data(), static_cast<std::size_t>(written)});
+            }
+        }
+    } else if (inMission || currentStep != 29) {
+        g_campaignOrbitSince = 0;
+    }
     // Keep the native flag through loading and clear the lease once back in orbit.
     if (inMission) {
         if(!(continuing && state.status==Status::queued && sessionId==g_homecomingSession))

@@ -18,6 +18,27 @@ namespace dawn::state {
  */
 [[nodiscard]] bool ensure_profile_item_identities() noexcept;
 
+/** Grants the installed Red War campaign pursuit so the campaign opening and cutscene can arm. */
+[[nodiscard]] bool ensure_red_war_quest_grant() noexcept;
+
+/**
+ * Adds seasonal XP, republishes the Season/Artifact progression lanes, and persists the artifact
+ * counters. Used by verified enemy deaths and by activity rewards.
+ */
+[[nodiscard]] bool grant_seasonal_experience(std::int32_t amount) noexcept;
+
+/** Awards the fixed seasonal XP for one verified enemy death. */
+[[nodiscard]] bool grant_kill_experience() noexcept;
+
+/** Account objective slot holding the zero-based Red War campaign step. */
+inline constexpr std::uint32_t kRedWarCampaignObjectiveSlot = 6100;
+
+/** @return Current Red War quest step, clamped to the authored campaign range. */
+[[nodiscard]] std::int32_t red_war_campaign_step() noexcept;
+
+/** Persists one Red War quest step. */
+[[nodiscard]] bool set_red_war_campaign_step(std::int32_t step) noexcept;
+
 /** Direction of one checked character equipment mutation. */
 enum class EquipmentMutationKind : std::uint8_t {
     none,

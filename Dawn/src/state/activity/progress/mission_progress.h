@@ -8,6 +8,20 @@ namespace dawn::state::activity::progress {
 /** Stable Dawn-internal key used for one exact package name. */
 [[nodiscard]] std::uint32_t mission_key(std::string_view packageName) noexcept;
 
+/** Durable checkpoint fields a launcher needs to resume an activity. */
+struct Snapshot {
+    std::int32_t activityIndex{};
+    std::uint32_t checkpointHash{};
+    std::int32_t checkpointSliceSet{};
+    std::int32_t progress{};
+    bool completed{};
+};
+
+/** Reads the newest durable record for one character and package. */
+[[nodiscard]] bool load(std::uint64_t characterSoid,
+                        std::string_view packageName,
+                        Snapshot& snapshot) noexcept;
+
 /**
  * Stores the newest durable progress reported by an authenticated activity controller.
  * Package name is hashed only as Dawn's stable database key; it is not a claimed game hash.

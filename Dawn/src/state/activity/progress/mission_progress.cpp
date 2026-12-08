@@ -59,6 +59,29 @@ std::uint32_t mission_key(std::string_view packageName) noexcept {
     return package_key(packageName);
 }
 
+bool load(std::uint64_t characterSoid,
+          std::string_view packageName,
+          Snapshot& snapshot) noexcept {
+    snapshot = {};
+    if (characterSoid == 0 || packageName.empty() || !persistence::enabled()) {
+        return false;
+    }
+    const std::uint32_t missionHash = mission_key(packageName);
+    if (missionHash == 0) { return false; }
+    bool found = false;
+    persistence::MissionRecord record{};
+    if (!persistence::load_mission(characterSoid, missionHash, found, record)) {
+        return false;
+    }
+    if (!found) { return false; }
+    snapshot.activityIndex = record.activityIndex;
+    snapshot.checkpointHash = record.checkpointHash;
+    snapshot.checkpointSliceSet = record.checkpointSliceSet;
+    snapshot.progress = record.progress;
+    snapshot.completed = record.completed;
+    return true;
+}
+
 bool observe(std::uint64_t characterSoid,
              std::string_view packageName,
              std::int32_t activityIndex,

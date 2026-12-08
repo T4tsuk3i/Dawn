@@ -3,17 +3,22 @@
 #include "../../activity/mission_launch.h"
 #include "../../activity/mission_launch_options.h"
 #include "../../activity/campaign_openings.h"
+#include "../../../state/runtime/runtime.h"
+#include "../../../core/logging/log.h"
 #include <array>
+#include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <string_view>
 
 namespace dawn::client::ui::mission_launch {
 namespace {
 namespace launch = client::activity::mission_launch;
 namespace openings = launch::openings;
+namespace forced = state::activity::forced;
 namespace strikes = state::activity::strikes;
 namespace nightfall = state::activity::nightfall;
-unsigned g_campaign{1};
+unsigned g_campaign{0};
 bool g_nightfall{};
 strikes::Difficulty g_difficulty{strikes::Difficulty::adept};
 strikes::Difficulty g_refreshedDifficulty{strikes::Difficulty::standard};
@@ -27,12 +32,15 @@ nightfall::Options selected_modifiers() noexcept {
     return g_modifiers[index];
 }
 bool g_resetScroll{}, g_scenariosReady{}, g_spawnsReady{};
+bool g_catalogDumped{};
 std::array<bool, openings::kMissions.size()> g_ready{};
 std::size_t g_layoutRevision{(std::numeric_limits<std::size_t>::max)()}, g_catalogRevision{};
+std::int32_t g_refreshedCampaignStep{-1};
 launch::ManualScratch g_validation{};
 
 unsigned selected_group() noexcept {
-    return g_campaign >= 2 ? 2U : g_campaign;
+    // Only the Red War campaign is enabled. Its 17 entries are one ordered quest line.
+    return 0;
 }
 
 strikes::Difficulty selected_difficulty() noexcept {
@@ -48,46 +56,113 @@ void refresh() noexcept {
     const auto revision = state::build_data::scenario_layout_count();
     const bool scenariosReady = state::build_data::scenario_layouts_ready();
     const bool spawnsReady = state::build_data::spawn_sets_ready();
+    const std::int32_t campaignStep = state::red_war_campaign_step();
     if (revision == g_layoutRevision && rows.size() == g_catalogRevision
         && scenariosReady == g_scenariosReady && spawnsReady == g_spawnsReady
-        && g_refreshedDifficulty == selected_difficulty()) { return; }
+        && g_refreshedDifficulty == selected_difficulty()
+        && g_refreshedCampaignStep == campaignStep) { return; }
     g_layoutRevision = revision; g_catalogRevision = rows.size();
     g_scenariosReady = scenariosReady; g_spawnsReady = spawnsReady;
     g_refreshedDifficulty = selected_difficulty();
+    g_refreshedCampaignStep = campaignStep;
     for (std::size_t i = 0; i < openings::kMissions.size(); ++i) {
         const auto route = selected_route(i);
+        if (openings::kMissions[i].native) {
+            g_ready[i] = route.valid()
+                && rows[route.transport].hash == openings::kMissions[i].investmentHash;
+            continue;
+        }
         state::build_data::scenarios::Definition selected{};
         g_ready[i] = route.valid() && scenariosReady && (!route.destination.hasSpawnSetHash || spawnsReady)
             && state::build_data::find_scenario_layout(rows[route.transport].name(), selected)
             && launch::validate_manual(route.destination, g_validation) == launch::ManualError::none;
     }
-}
-
-void campaign_tabs() noexcept {
-    constexpr std::array<const char*, 4> names{"Red War", "Curse of Osiris", "Strikes", "Nightfalls"};
-    const float scale = card_scale();
-    const unsigned columns = ImGui::GetContentRegionAvail().x < 700.0F * scale ? 2U : 4U;
-    const float width = (std::max)(1.0F, (ImGui::GetContentRegionAvail().x
-        - ImGui::GetStyle().ItemSpacing.x * static_cast<float>(columns - 1)) / static_cast<float>(columns));
-    for (unsigned i = 0; i < names.size(); ++i) {
-        if (i % columns != 0) { ImGui::SameLine(); }
-        const unsigned campaign = i;
-        const bool selected = g_campaign == campaign;
-        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(selected ? ImGuiCol_Header : ImGuiCol_FrameBg));
-        if (ImGui::Button(names[i], {width, 38.0F * scale})) {
-            g_campaign = campaign; g_resetScroll = true;
+    // The Red War is one ordered quest line: only the current step is launchable, earlier steps
+    // are complete and later steps are locked.
+    for (std::size_t i = 0; i < openings::kMissions.size(); ++i) {
+        const auto position = openings::red_war_position(i);
+        if (position >= 0 && position != campaignStep) {
+            g_ready[i] = false;
         }
-        ImGui::PopStyleColor();
-        if (selected) {
-            const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddRectFilled({a.x, b.y - 3.0F * scale}, b,
-                ImGui::GetColorU32(ImGuiCol_CheckMark));
+    }
+    // Record the Cosmodrome opening once per catalog revision so a missing identity, scenario
+    // or spawn set is visible in the log as well as in the panel's availability.
+    for (std::size_t i = 0; i < openings::kMissions.size(); ++i) {
+        if (openings::kMissions[i].activity != 1) { continue; }
+        const auto route = selected_route(i);
+        state::build_data::scenarios::Definition layout{};
+        const bool found = route.valid()
+            && state::build_data::find_scenario_layout(rows[route.transport].name(), layout);
+        std::array<char, 320> line{};
+        (void)std::snprintf(line.data(), line.size(),
+            "ev=mission_list mission=newlight ready=%u route=%u hash=%08X package=%.*s layout=%u "
+            "scenarios=%u spawns=%u spawn=%08X",
+            g_ready[i] ? 1U : 0U, route.valid() ? 1U : 0U,
+            route.valid() ? rows[route.transport].hash : 0U,
+            static_cast<int>(openings::kMissions[i].destination.packageNameLength),
+            openings::kMissions[i].destination.packageName.data(),
+            found ? 1U : 0U, scenariosReady ? 1U : 0U, spawnsReady ? 1U : 0U,
+            openings::kMissions[i].destination.spawnSetHash);
+        core::log::write(core::log::Channel::client, core::log::Level::info, line.data());
+        break;
+    }
+    // One-time Red War mission-readiness report. A missing row, hash or package is the reason a
+    // campaign entry is greyed out, and this names it without guessing.
+    static bool g_missionsLogged{};
+    if (!g_missionsLogged && !rows.empty()) {
+        g_missionsLogged = true;
+        for (std::size_t i = 0; i < openings::kMissions.size(); ++i) {
+            const auto& mission = openings::kMissions[i];
+            if (mission.campaign != 0) { continue; }
+            const auto route = selected_route(i);
+            const bool routeValid = route.valid() && route.transport < rows.size();
+            const std::uint32_t actualHash = routeValid ? rows[route.transport].hash : 0;
+            const std::string_view actualName =
+                routeValid ? rows[route.transport].name() : std::string_view{};
+            state::build_data::scenarios::Definition layout{};
+            const bool found = routeValid
+                && state::build_data::find_scenario_layout(actualName, layout);
+            std::array<char, 512> line{};
+            (void)std::snprintf(line.data(), line.size(),
+                "ev=red_war_mission number=%u title=%s activity=%u expected=%08X route=%u "
+                "actual=%08X package=%.*s ready=%u layout=%u listed=%u",
+                openings::mission_number(i), mission.title, mission.activity,
+                mission.investmentHash, routeValid ? 1U : 0U, actualHash,
+                static_cast<int>(actualName.size()), actualName.data(),
+                g_ready[i] ? 1U : 0U, found ? 1U : 0U,
+                openings::listed(mission) ? 1U : 0U);
+            core::log::write(core::log::Channel::client, core::log::Level::info, line.data());
+        }
+    }
+    // One-time Red War catalogue dump so the missing campaign missions' exact package names,
+    // native indices and hashes can be recovered from a live boot instead of guessed.
+    if (!g_catalogDumped && !rows.empty()) {
+        g_catalogDumped = true;
+        for (const auto& row : rows) {
+            const auto& text = state::build_data::activities::presentation(row.index);
+            if (text.contentGroup != 1) { continue; }
+            std::array<char, 512> line{};
+            (void)std::snprintf(line.data(), line.size(),
+                "ev=red_war_catalog index=%u hash=%08X package=%.*s title=%s group=%u",
+                static_cast<unsigned>(row.index), row.hash,
+                static_cast<int>(row.name().size()), row.name().data(),
+                text.title[0] ? text.title.data() : "", static_cast<unsigned>(text.contentGroup));
+            core::log::write(core::log::Channel::client, core::log::Level::info, line.data());
         }
     }
 }
 
+void campaign_tabs() noexcept {
+    g_campaign = 0;
+    const float scale = card_scale();
+    ImGui::TextDisabled("CAMPAIGN");
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_Header));
+    ImGui::Button("Red War", {(std::min)(260.0F * scale, ImGui::GetContentRegionAvail().x), 38.0F * scale});
+    ImGui::PopStyleColor();
+}
+
 void variant_controls() noexcept {
-    if (g_campaign < 2) { return; }
+    if (g_campaign < 2 || g_campaign == 4) { return; }
     ImGui::Spacing();
     if (g_campaign == 2) {
         int variant = g_nightfall ? 1 : 0;
@@ -156,20 +231,39 @@ bool matches_mission(std::size_t index, std::int16_t activity) noexcept {
         && variant->package == launch::destination_name(mission.destination);
 }
 bool is_current_mission(std::size_t index, const launch::Snapshot& status) noexcept {
+    const auto& mission = openings::kMissions[index];
+    if (mission.native) {
+        return status.inMission
+            && status.currentIndex == static_cast<std::int16_t>(mission.activity);
+    }
     return status.inMission && matches_mission(index, status.currentIndex)
-        && status.current_name() == launch::destination_name(openings::kMissions[index].destination);
+        && status.current_name() == launch::destination_name(mission.destination);
 }
 const char* mission_action(std::size_t index, const launch::Snapshot& status) noexcept {
+    const auto& mission = openings::kMissions[index];
     if (is_current_mission(index, status)) { return "IN MISSION"; }
+    const auto position = openings::red_war_position(index);
+    if (position >= 0) {
+        const auto step = state::red_war_campaign_step();
+        if (position < step) { return "COMPLETED"; }
+        if (position > step) { return "LOCKED"; }
+    }
+    const bool sameDestination = mission.native
+        || launch::destination_name(status.destination) == launch::destination_name(mission.destination);
     if (status.busy && status.opening && matches_mission(index, static_cast<std::int16_t>(status.index))
-        && launch::destination_name(status.destination) == launch::destination_name(openings::kMissions[index].destination)) {
+        && sameDestination) {
         return status.status == launch::Status::preparing ? "PREPARING" : "LAUNCHING";
     }
     return g_ready[index] ? "LAUNCH >" : "UNAVAILABLE";
 }
 const char* current_title(const launch::Snapshot& status) noexcept {
     for (const auto& mission : openings::kMissions) {
-        if (status.current_name() == launch::destination_name(mission.destination)) { return mission.title; }
+        if (mission.native && status.currentIndex == static_cast<std::int16_t>(mission.activity)) {
+            return mission.title;
+        }
+        if (!mission.native && status.current_name() == launch::destination_name(mission.destination)) {
+            return mission.title;
+        }
     }
     const auto rows = state::build_data::activities::entries();
     if (status.currentIndex >= 0 && static_cast<std::size_t>(status.currentIndex) < rows.size()
@@ -249,25 +343,21 @@ void draw() noexcept {
     }
     const auto icon = g_campaign == 0 ? state::build_data::activities::Icon::redWar
                                      : g_campaign == 1 ? state::build_data::activities::Icon::osiris
+                                     : g_campaign == 4 ? state::build_data::activities::Icon::newLight
                                      : state::build_data::activities::Icon::strike;
     const float extent = (table ? 84.0F : 42.0F) * scale;
     (void)draw_icon(icon, ImGui::GetCursorScreenPos(), extent);
     ImGui::Dummy({extent, extent});
     if (!table) { ImGui::SameLine(); }
     ImGui::BeginGroup();
-    ImGui::TextDisabled(g_campaign == 0 ? "CAMPAIGN 01" : g_campaign == 1 ? "CAMPAIGN 02"
-                                                               : "VANGUARD");
+    const auto redWarStep = state::red_war_campaign_step();
+    ImGui::TextDisabled("RED WAR — STEP %d / 17", std::clamp(redWarStep, 0, 16) + 1);
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * (table ? 1.9F : 1.5F));
-    ImGui::TextWrapped("%s", g_campaign == 0 ? "The Red War" : g_campaign == 1 ? "Curse of Osiris"
-        : selected_difficulty() == strikes::Difficulty::standard ? "Strikes" : "Nightfalls");
+    ImGui::TextWrapped("%s", openings::red_war_title(redWarStep));
     ImGui::PopFont();
     ImGui::EndGroup();
     ImGui::Spacing();
-    ImGui::TextWrapped("%s", g_campaign == 0 ? "Defend the Last City from the Red Legion, then board the Almighty and stop its assault on the Sun."
-                                            : g_campaign == 1 ? "Find Osiris. Step into the Infinite Forest."
-                                            : selected_difficulty() == strikes::Difficulty::standard
-                                                ? "Take on the threats within the Infinite Forest."
-                                                : "Challenge Tree of Probabilities and A Garden World at your chosen difficulty.");
+    ImGui::TextWrapped("%s", "Defend the Last City from the Red Legion, then board the Almighty and stop its assault on the Sun.");
     ImGui::Spacing();
     if (table) {
         ImGui::Separator(); ImGui::Spacing();
@@ -277,7 +367,7 @@ void draw() noexcept {
     }
     const auto count = static_cast<unsigned>(std::count_if(openings::kMissions.begin(), openings::kMissions.end(),
         [](const auto& mission) { return openings::listed(mission) && mission.campaign == selected_group(); }));
-    const char* kind = g_campaign >= 2 ? "STRIKE" : "MISSION";
+    const char* kind = g_campaign >= 2 && g_campaign != 4 ? "STRIKE" : "MISSION";
     ImGui::TextDisabled("%u %s%s", count, kind, count == 1 ? "" : "S");
     ImGui::Spacing();
     const float height = (std::max)(60.0F * scale,
@@ -289,7 +379,11 @@ void draw() noexcept {
             if (!openings::listed(openings::kMissions[i])
                 || openings::kMissions[i].campaign != selected_group()) { continue; }
             if (mission_row(i, openings::mission_number(i), status)) {
-                (void)launch::request_variant(i, selected_difficulty(), selected_modifiers());
+                if (openings::kMissions[i].native) {
+                    (void)launch::request(openings::kMissions[i].activity);
+                } else {
+                    (void)launch::request_variant(i, selected_difficulty(), selected_modifiers());
+                }
             }
         }
     }
