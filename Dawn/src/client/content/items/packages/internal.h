@@ -196,6 +196,25 @@ read_investment_constants(const reader::Source& source,
                                          state::build_data::abilities::Definition& output) noexcept;
 
 /**
+ * Resolves which of the 12 semantic ability buckets every entry of one subclass socket-entry list
+ * reaches. The resolution is independent of any character selection, because a bundled group can
+ * mix ability slots, so it is computed once during extraction and reused by the selection handler.
+ * @param source Package source.
+ * @param scratch Reader scratch.
+ * @param listDefinition One socket-entry list's definition bytes.
+ * @param blob Scratch storage reused for every pool blob.
+ * @param output Receives one resolved bucket per entry, or the no-destination sentinel.
+ * @return True when the list's entries read.
+ */
+[[nodiscard]] bool resolve_entry_buckets(
+    const reader::Source& source,
+    reader::Scratch& scratch,
+    std::span<const std::byte> listDefinition,
+    std::vector<std::byte>& blob,
+    std::array<std::uint8_t, state::build_data::socket_entry_lists::kEntryCapacity>&
+        output) noexcept;
+
+/**
  * Builds configured ability selections and every standard combination for the nine subclasses.
  * Two characters on the same subclass with the same ability selection publish identical
  * buckets, so the row is keyed by both and built once.

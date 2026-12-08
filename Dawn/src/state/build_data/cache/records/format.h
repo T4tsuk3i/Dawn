@@ -272,6 +272,8 @@ struct SocketEntryTableRecord {
     std::array<std::uint8_t, socket_entry_lists::kEntryCapacity> groups{};
     /** Entry kind per entry. Kind 34 is the super lane. */
     std::array<std::uint8_t, socket_entry_lists::kEntryCapacity> kinds{};
+    /** Resolved ability-bucket destination per entry, or kNoDestinationBucket. */
+    std::array<std::uint8_t, socket_entry_lists::kEntryCapacity> buckets{};
 };
 
 /** Disk form of one destination's extracted bubble layout and roster groups. */
@@ -527,7 +529,7 @@ static_assert(sizeof(SocketEntryListRecord)
 static_assert(sizeof(SocketEntryTableRecord)
               == sizeof(std::uint16_t) + 2 * sizeof(std::uint8_t)
                      + socket_entry_lists::kEntryCapacity
-                           * (sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t)));
+                           * (sizeof(std::uint32_t) + 3 * sizeof(std::uint8_t)));
 
 /**
  * Extends the cache payload checksum with one written record.

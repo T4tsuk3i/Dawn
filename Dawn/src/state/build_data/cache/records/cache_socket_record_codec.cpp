@@ -43,6 +43,7 @@ bool encode(const socket_entry_lists::EntryTable& value, SocketEntryTableRecord&
         record.plugSources[index] = value.entries[index].plugSource;
         record.groups[index] = value.entries[index].group;
         record.kinds[index] = value.entries[index].kind;
+        record.buckets[index] = value.buckets[index];
     }
     return true;
 }
@@ -58,6 +59,7 @@ bool decode(const SocketEntryTableRecord& record, socket_entry_lists::EntryTable
         value.entries[index].plugSource = record.plugSources[index];
         value.entries[index].group = record.groups[index];
         value.entries[index].kind = record.kinds[index];
+        value.buckets[index] = record.buckets[index];
     }
     return true;
 }

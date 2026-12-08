@@ -211,10 +211,12 @@
     <ClCompile Include="src\middleware\web_service\messages\opcode402_codec.cpp" />
     <ClCompile Include="src\middleware\web_service\messages\opcode403_codec.cpp" />
     <ClCompile Include="src\middleware\web_service\messages\opcode406_codec.cpp" />
+    <ClCompile Include="src\middleware\web_service\messages\opcode801_codec.cpp" />
     <ClCompile Include="src\middleware\web_service\messages\opcode701_codec.cpp" />
     <ClCompile Include="src\state\account\settings\settings_runtime.cpp"><ObjectFileName>$(IntDir)account_settings_runtime.obj</ObjectFileName></ClCompile>
     <ClCompile Include="src\middleware\web_service\messages\opcode1820_codec.cpp" />
     <ClCompile Include="src\state\runtime\state_account_runtime.cpp" />
+    <ClCompile Include="src\state\runtime\state_seasonal_xp.cpp" />
     <ClCompile Include="src\state\runtime\state_account_acquisition_runtime.cpp" />
     <ClCompile Include="src\state\runtime\state_item_random_roll.cpp" />
     <ClCompile Include="src\state\runtime\state_account_dismantle_runtime.cpp" />
@@ -340,6 +342,7 @@
     <ClCompile Include="src\client\hooks\package_trust\package_trust_bypass.cpp" />
     <ClCompile Include="src\client\hooks\bitmap\bitmap_hook_lifecycle.cpp" />
     <ClCompile Include="src\client\hooks\bitmap\bitmap_ref_guard.cpp" />
+    <ClCompile Include="src\client\hooks\sense_chain_guard\sense_chain_guard.cpp" />
     <ClCompile Include="src\client\hooks\external_server\external_server_route.cpp" />
     <ClCompile Include="src\client\hooks\external_server\external_server_setopt_guard.cpp" />
     <ClCompile Include="src\client\hooks\activity_lifecycle\native_activation_event_queue.cpp" />
@@ -633,6 +636,7 @@
     <ClCompile Include="src\state\build_data\cache\write\validation\cache_file_comparison.cpp" />
     <ClCompile Include="src\state\build_data\cache\write\cache_payload_writer.cpp" />
     <ClCompile Include="src\state\build_data\items\item_catalog.cpp" />
+    <ClCompile Include="src\state\build_data\items\item_hash_probe.cpp" />
     <ClCompile Include="src\state\build_data\items\item_build_data_runtime.cpp" />
     <ClCompile Include="src\state\build_data\collectibles\collectible_catalog.cpp" />
     <ClCompile Include="src\state\build_data\collectibles\collectible_build_data_runtime.cpp" />
@@ -936,6 +940,7 @@
     <ClInclude Include="src\client\hooks\banner\banner_bind.h" />
     <ClInclude Include="src\client\hooks\banner\banner_hook_lifecycle.h" />
     <ClInclude Include="src\middleware\web_service\messages\opcode504.h" />
+    <ClInclude Include="src\middleware\web_service\messages\opcode801.h" />
     <ClInclude Include="src\middleware\web_service\messages\opcode903.h" />
     <ClInclude Include="src\middleware\web_service\messages\biased_field.h" />
     <ClInclude Include="src\middleware\web_service\messages\opcode904\opcode904_codec.h" />
@@ -1197,6 +1202,7 @@
     <ClInclude Include="src\state\build_data\cache\write\temporary\temporary_cache_file.h" />
     <ClInclude Include="src\state\build_data\cache\write\validation\cache_file_comparison.h" />
     <ClInclude Include="src\state\build_data\items\item_catalog.h" />
+    <ClInclude Include="src\state\build_data\items\item_hash_probe.h" />
     <ClInclude Include="src\state\build_data\collectibles\collectible_catalog.h" />
     <ClInclude Include="src\state\build_data\material_requirements\material_requirement_catalog.h" />
     <ClInclude Include="src\state\build_data\items\details\definition.h" />
@@ -1365,9 +1371,12 @@
     <ClInclude Include="src\client\content\investment\runtime.h" />
     <ClInclude Include="src\client\content\items\packages\build.h" />
     <ClInclude Include="src\client\content\items\packages\internal.h" />
+    <ClInclude Include="src\client\content\items\packages\armor_solstice.h" />
+    <ClInclude Include="src\client\content\items\packages\wildfire.h" />
     <ClInclude Include="src\client\hooks\assert_handler\assert_handler_observer.h" />
     <ClInclude Include="src\client\hooks\assert_handler\assert_handler_lifecycle.h" />
     <ClInclude Include="src\client\hooks\bitmap\bitmap_ref_guard.h" />
+    <ClInclude Include="src\client\hooks\sense_chain_guard\sense_chain_guard.h" />
     <ClInclude Include="src\client\hooks\bitmap\bitmap_hook_lifecycle.h" />
     <ClInclude Include="src\client\hooks\bootflow\internal.h" />
     <ClInclude Include="src\client\hooks\bootflow\bootflow_hook_lifecycle.h" />

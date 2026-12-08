@@ -16,7 +16,7 @@
   "steam": {
     "language": "english",
     "user": {
-      "persona_name": "Player"
+      "persona_name": "T4tsuk3i"
     }
   },
   "experiments": {
@@ -43,8 +43,9 @@
       "config_url": "https://127.0.0.1/config/",
       "config_guid": "d2legacy-0000-0000-0000-000000000001"
     },
-    "custom_bootflow_textures": true,
-    "invert_splash_screens": true,
+    "custom_bootflow_textures": false,
+    "invert_splash_screens": false,
+    "probe_item_hash": 0,
     "title_filigree": true,
     "dump_gpu_entries": false,
     "fade_release": true,

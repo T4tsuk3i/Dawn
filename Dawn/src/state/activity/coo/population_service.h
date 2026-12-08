@@ -143,7 +143,8 @@ public:
         for (std::size_t i = 0; i < Groups; ++i) for (std::uint8_t n = 0; n < counts_[i]; ++n) {
             if (actors_[i][n].receipt == receipt) {
                 if (actors_[i][n].dead) { return false; }
-                actors_[i][n].dead = true; return true;
+                actors_[i][n].dead = true;
+                return true;
             }
         }
         return false;

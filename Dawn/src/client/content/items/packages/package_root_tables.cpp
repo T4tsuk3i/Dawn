@@ -282,6 +282,15 @@ bool build_socket_entry_lists(const reader::Source& source,
         }
         // Only a list with a super lane belongs to a subclass, and only those are selected.
         if (carriesSuperLane && entryTables.size() < lists::kEntryTableCapacity) {
+            // Resolve every entry's semantic ability bucket once, while the package definition is
+            // still in hand. Runtime selection then routes a click without re-reading content.
+            std::vector<std::byte> abilityBlob;
+            (void)resolve_entry_buckets(
+                source,
+                storage.scratch,
+                target,
+                abilityBlob,
+                entryTable.buckets);
             entryTable.definitionIndex = static_cast<std::uint16_t>(index);
             entryTables.push_back(entryTable);
         }

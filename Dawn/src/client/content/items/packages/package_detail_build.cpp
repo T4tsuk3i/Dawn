@@ -1,11 +1,16 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 #include <optional>
 
+#include "../../../../core/logging/log.h"
 #include "../../../../state/account/account_state.h"
+#include "../../../../state/build_data/items/item_catalog.h"
 #include "../../../../state/runtime/runtime.h"
+#include "armor_solstice.h"
 #include "internal.h"
+#include "wildfire.h"
 
 namespace dawn::client::content::items::packages {
 namespace {
@@ -204,6 +209,138 @@ bool materialize_requests(const DetailRequests& requested,
     return true;
 }
 
+/**
+ * Rewrites the initial socket plug of one fixed armor piece with its transplanted exotic
+ * intrinsic, so it spawns carrying that perk in mod slot 2. Every other item is untouched.
+ */
+void apply_armor_solstice_initial_plug(tables::items::Row& item) noexcept {
+    const armor_solstice::Grant* grant = nullptr;
+    for (const armor_solstice::Grant& candidate : armor_solstice::kGrants) {
+        if (item.definitionHash == candidate.armorHash) {
+            grant = &candidate;
+            break;
+        }
+    }
+    if (grant == nullptr || grant->lane >= item.socketCount) {
+        return;
+    }
+    state::build_data::items::Definition plugDefinition{};
+    if (!state::build_data::items::find_hash(grant->perkHash, plugDefinition)) {
+        core::log::writef(core::log::Channel::client,
+                          core::log::Level::error,
+                          "ev=armor_solstice stage=initial_plug hash=%u result=unresolved",
+                          grant->perkHash);
+        return;
+    }
+    item.initialPlugs[grant->lane] = plugDefinition.definitionIndex;
+    core::log::writef(core::log::Channel::client,
+                      core::log::Level::info,
+                      "ev=armor_solstice stage=initial_plug item=%u lane=%u hash=%u index=%u result=ok",
+                      item.definitionHash,
+                      static_cast<unsigned>(grant->lane),
+                      grant->perkHash,
+                      static_cast<unsigned>(plugDefinition.definitionIndex));
+}
+
+/**
+ * Rewrites Wildfire's initial socket plugs with its transplanted donors, so it spawns carrying
+ * them instead of its native intrinsic and trait picks. Every other item is untouched.
+ */
+void apply_wildfire_initial_plugs(tables::items::Row& item) noexcept {
+    if (item.definitionHash != wildfire::kBaseItemHash) {
+        return;
+    }
+    for (const wildfire::Donor& donor : wildfire::kDonors) {
+        if (donor.lane >= item.socketCount) {
+            continue;
+        }
+        state::build_data::items::Definition plugDefinition{};
+        if (!state::build_data::items::find_hash(donor.plugHash, plugDefinition)) {
+            core::log::writef(core::log::Channel::client,
+                              core::log::Level::error,
+                              "ev=wildfire stage=initial_plug lane=%u hash=%u result=unresolved",
+                              static_cast<unsigned>(donor.lane),
+                              donor.plugHash);
+            continue;
+        }
+        item.initialPlugs[donor.lane] = plugDefinition.definitionIndex;
+        core::log::writef(core::log::Channel::client,
+                          core::log::Level::info,
+                          "ev=wildfire stage=initial_plug lane=%u hash=%u index=%u result=ok",
+                          static_cast<unsigned>(donor.lane),
+                          donor.plugHash,
+                          static_cast<unsigned>(plugDefinition.definitionIndex));
+    }
+}
+
+/**
+ * Every weapon gains Full Auto Trigger System, so holding the fire button fires it automatically
+ * without spending a trait column. Weapons carry several different weapon-mod socket types in this
+ * build (damage mods and empty mod sockets), so the lane is found by socket type instead of the
+ * one type-695 lane Thin Line happens to use. Exotics with no mod socket fall back to an unused
+ * lane when the definition has one.
+ */
+void apply_full_auto_mod(tables::items::Row& item) noexcept {
+    constexpr std::uint8_t kWeaponBuckets[] = {0, 1, 2};
+    constexpr std::uint32_t kFullAutoHash = 4'267'945'040U;
+    constexpr std::uint16_t kNoSocketType = 0xFFFF;
+    /** Empty weapon-mod plug bucket; preferring it leaves an equipped damage mod alone. */
+    constexpr std::uint8_t kEmptyModBucket = 37;
+    constexpr auto weapon_mod_type = [](std::uint16_t type) noexcept {
+        return type == 68 || type == 69 || type == 70 || type == 484
+               || (type >= 687 && type <= 703);
+    };
+    if (std::find(std::begin(kWeaponBuckets), std::end(kWeaponBuckets), item.bucketId)
+        == std::end(kWeaponBuckets)) {
+        return;
+    }
+    state::build_data::items::Definition plugDefinition{};
+    if (!state::build_data::items::find_hash(kFullAutoHash, plugDefinition)) {
+        core::log::write(core::log::Channel::client,
+                         core::log::Level::error,
+                         "ev=full_auto stage=mod_plug result=unresolved");
+        return;
+    }
+    std::int32_t emptyModLane = -1;
+    std::int32_t modLane = -1;
+    std::int32_t unusedLane = -1;
+    for (std::size_t index = 0; index < item.socketCount && index < 12; ++index) {
+        const std::uint16_t type = item.socketTypes[index];
+        if (type == kNoSocketType) {
+            if (unusedLane < 0) {
+                unusedLane = static_cast<std::int32_t>(index);
+            }
+            continue;
+        }
+        if (!weapon_mod_type(type)) {
+            continue;
+        }
+        if (modLane < 0) {
+            modLane = static_cast<std::int32_t>(index);
+        }
+        state::build_data::items::Definition current{};
+        if (state::build_data::items::find_index(item.initialPlugs[index], current)
+            && current.bucketId == kEmptyModBucket) {
+            emptyModLane = static_cast<std::int32_t>(index);
+            break;
+        }
+    }
+    const std::int32_t lane = emptyModLane >= 0 ? emptyModLane
+                              : modLane >= 0    ? modLane
+                              : unusedLane;
+    if (lane < 0) {
+        return;
+    }
+    item.initialPlugs[static_cast<std::size_t>(lane)] = plugDefinition.definitionIndex;
+    core::log::writef(core::log::Channel::client,
+                      core::log::Level::info,
+                      "ev=full_auto stage=mod_plug item=%u lane=%u type=%u hash=%u result=ok",
+                      item.definitionHash,
+                      static_cast<unsigned>(lane),
+                      static_cast<unsigned>(item.socketTypes[static_cast<std::size_t>(lane)]),
+                      kFullAutoHash);
+}
+
 /** Reads one requested definition and turns it into its cached detail form. */
 bool build_detail(const DetailSource& source,
                   std::uint16_t definitionIndex,
@@ -219,6 +356,9 @@ bool build_detail(const DetailSource& source,
         return false;
     }
     item.definitionHash = indexRow.definitionHash;
+    apply_armor_solstice_initial_plug(item);
+    apply_wildfire_initial_plugs(item);
+    apply_full_auto_mod(item);
     detail = to_detail(item);
     return true;
 }

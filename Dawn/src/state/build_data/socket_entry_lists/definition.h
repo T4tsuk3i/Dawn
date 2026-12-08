@@ -23,6 +23,15 @@ inline constexpr std::uint8_t kSuperEntryKind = 34;
 inline constexpr std::uint8_t kNoEntryGroup = 0xFF;
 /** Plug source of an entry that has none. */
 inline constexpr std::uint32_t kNoPlugSource = 0x811C9DC5U;
+/** Marks an entry whose selector chain reaches none of the 12 semantic ability buckets. */
+inline constexpr std::uint8_t kNoDestinationBucket = 0xFF;
+
+/** Default per-entry bucket table, with every entry unresolved. */
+[[nodiscard]] constexpr std::array<std::uint8_t, kEntryCapacity> no_destination_buckets() noexcept {
+    std::array<std::uint8_t, kEntryCapacity> value{};
+    value.fill(kNoDestinationBucket);
+    return value;
+}
 
 /** One socket entry's competition group, kind and plug source. */
 struct Entry {
@@ -50,6 +59,11 @@ inline constexpr std::uint16_t kNoEntryTable = 0xFFFF;
 struct EntryTable {
     std::uint16_t definitionIndex{kNoEntryTable};
     std::array<Entry, kEntryCapacity> entries{};
+    /**
+     * Resolved ability-bucket destination per entry, or kNoDestinationBucket. A pick's table
+     * position does not say which ability slot it fills; only its selector chain does.
+     */
+    std::array<std::uint8_t, kEntryCapacity> buckets{no_destination_buckets()};
 };
 
 /** Lists that may carry a super lane. Only 9 subclasses ship, so this is plenty. */

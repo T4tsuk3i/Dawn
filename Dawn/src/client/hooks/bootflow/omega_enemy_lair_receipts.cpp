@@ -1,5 +1,6 @@
 #include "../../../state/activity/vendors/lifetime.h"
 #include "../../../state/activity/vendors/presentation.h"
+#include "../../../state/runtime/runtime.h"
 #include "vendor_network_presence.h"
 #include "vendor_lifetime_native.h"
 #include "../../../state/activity/Newlight/launchpad/runtime.h"
@@ -1379,6 +1380,27 @@ void finish_native_admissions(std::uint32_t onlyActor=UINT32_MAX) noexcept {
         g_pendingBirths.erase(i);
     }
 }
+void award_native_kill(std::uint32_t entity) noexcept {
+    // The two native witnesses can see one death, so remember the last entity awarded. A short
+    // window separates that duplicate from a genuinely respawned actor with the same handle.
+    static SRWLOCK lock = SRWLOCK_INIT;
+    struct Recent { std::uint32_t entity{}; std::uint64_t tick{}; };
+    static std::array<Recent, 32> recent{};
+    static std::size_t next{};
+    const std::uint64_t now = GetTickCount64();
+    AcquireSRWLockExclusive(&lock);
+    for (const Recent& row : recent) {
+        if (row.entity == entity && now - row.tick < 2000) {
+            ReleaseSRWLockExclusive(&lock);
+            return;
+        }
+    }
+    recent[next % recent.size()] = {entity, now};
+    ++next;
+    ReleaseSRWLockExclusive(&lock);
+    (void)::dawn::state::grant_kill_experience();
+}
+
 void observe_native_candidate(void* instance,std::uint32_t event) noexcept {
     Read read;std::array<std::byte,0x3C> eventHeader{};std::array<std::byte,0x38> payload{};
     std::uint32_t eventDefinition{};
@@ -1401,6 +1423,7 @@ void observe_native_candidate(void* instance,std::uint32_t event) noexcept {
         || !omega_enemy_native_health::death(true,eventDefinition,true,at<std::uint8_t>(health.data()+0x338),
             lease.source.generation,lease.source.generation)) return;
     if(vendorPopulation::lifetime::owns(lease)) return;
+    award_native_kill(actorState.entity);
     // A death can beat the next frame poll. Deliver that actor's captured birth
     // first under the same lock, then its independently qualified native death.
     forest_candy_drops::observe_death(actorState.entity,address);
@@ -1450,6 +1473,7 @@ void observe_generated_candidate(void* instance,std::uint32_t event,std::uint64_
     }
     if(!omega_enemy_native_health::death(true,eventDefinition,true,healthFlags,
         sourceIdentity.lease.source.generation,sourceIdentity.lease.source.generation)) return;
+    award_native_kill(actorState.entity);
     forest_candy_drops::observe_death(actorState.entity,address);
     // A death can beat the next frame poll. Deliver that actor's captured birth
     // first under the same lock, then its independently qualified native death.
